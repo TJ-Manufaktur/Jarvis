@@ -1,5 +1,12 @@
 # Änderungen
 
+## 1.0.3
+- Selbst-Ausbau: „Hey Jarvis, bau dir … ein“ – Jarvis programmiert sich mit Claude Code (dein Claude-Abo) selbst weiter
+- Vor dem Veröffentlichen: Prüffenster mit allen Code-Änderungen und Ergebnis des Selbsttests, dann Veröffentlichen oder Verwerfen
+- Selbsttest auf dem PC, bei Fehlern automatisch eine Reparatur-Runde
+- Nach dem Hochladen meldet sich Jarvis, sobald GitHub die neue Version gebaut hat, und bietet das Update an
+- Neue Einstellungen: Arbeitsordner und Claude-Modell für den Ausbau
+
 ## 1.0.2
 - Per Sprache oder Text updaten: „Update dich“, „Such nach Updates“, „Welche Version hast du?“
 - Per Sprache oder Text neu starten: „Starte neu“

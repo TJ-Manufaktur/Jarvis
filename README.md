@@ -22,6 +22,25 @@ Jarvis beendet, aktualisiert und neu gestartet. Einstellungen und Gedächtnis bl
 **Per Befehl:** „Hey Jarvis, update dich“ installiert eine neue Version sofort (ohne Rückfrage) und startet neu.
 „Such nach Updates“ bzw. „Welche Version hast du?“ schaut nur nach. „Starte neu“ startet Jarvis neu.
 
+## Selbst-Ausbau
+
+Jarvis kann sich auf Auftrag selbst erweitern, z. B. „Hey Jarvis, bau dir eine Funktion ein, die mir morgens das Wetter
+vorliest“. Dafür nutzt er Claude Code mit deinem Claude-Abo.
+
+1. Jarvis fragt einmal nach, ob er starten soll (Auftrag, Modell, Ordner).
+2. Im Hintergrund holt er den Quellcode von GitHub nach `%USERPROFILE%\Jarvis-Entwicklung`, lässt Claude Code programmieren
+   und führt den Selbsttest aus (bei Fehlern eine Reparatur-Runde). Du kannst Jarvis solange normal nutzen.
+3. Ein Fenster zeigt alle Änderungen. **Veröffentlichen** lädt sie nach GitHub (neue Versionsnummer + CHANGELOG),
+   **Verwerfen** löscht sie. Ohne deine Bestätigung wird nichts hochgeladen.
+4. Sobald GitHub die neue Version gebaut und getestet hat (ca. 4 Minuten), meldet sich Jarvis und bietet das Update an.
+   Scheitert der Test auf GitHub, entsteht keine neue Version – deine installierte läuft unverändert weiter.
+
+**Einmalig nötig:** Git (`winget install Git.Git`), Claude Code (angemeldet mit deinem Abo) und für den lokalen Test
+Python 3.11/3.12. Beim ersten Hochladen fragt Git im Browser nach deiner GitHub-Anmeldung.
+Modell und Ordner änderst du in den Einstellungen (`sonnet` programmiert besser, `haiku` spart Kontingent).
+Protokoll: `%LOCALAPPDATA%\Jarvis\ausbau_protokoll.log`. Claude Code darf dabei nur Dateien im Arbeitsordner lesen und
+ändern – keine Befehle ausführen und nichts hochladen; das Hochladen macht Jarvis erst nach deinem Klick.
+
 **Neue Version veröffentlichen (für Entwickler)**
 1. Änderungen machen, `APP_VERSION` in `assistent.py` erhöhen (z. B. `1.0.1`), Eintrag in `CHANGELOG.md`.
 2. Auf `main` pushen. GitHub Actions baut die .exe und den Installer, führt den Selbsttest aus und
