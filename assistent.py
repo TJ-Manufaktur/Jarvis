@@ -28,7 +28,7 @@ import customtkinter as ctk
 from tkinter import filedialog, messagebox
 
 APP_NAME = "Jarvis"
-APP_VERSION = "1.0.4"
+APP_VERSION = "1.0.5"
 
 
 def ressource(name):
@@ -133,6 +133,77 @@ def load_config():
     return cfg
 
 
+# ---------------------------------------------------------------- Spotify-Zugangsdaten
+# Liegen nur lokal und getrennt von den uebrigen Einstellungen. Die Werte duerfen nie in Logs,
+# Chatverlauf oder Antworten landen.
+
+SPOTIFY_DATEI = "spotify_config.json"
+
+
+def spotify_pfad():
+    return daten_ordner() / SPOTIFY_DATEI
+
+
+def nur_fuer_mich(pfad):
+    """Beschraenkt die Datei auf den aktuellen Benutzer. True, wenn das geklappt hat."""
+    try:
+        if sys.platform != "win32":
+            os.chmod(pfad, 0o600)
+            return True
+        import subprocess
+
+        system = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")
+
+        def ausfuehren(programm, *args):
+            return subprocess.run([os.path.join(system, programm), *args], capture_output=True, text=True,
+                                  errors="replace", timeout=15, check=True,
+                                  creationflags=0x08000000).stdout  # CREATE_NO_WINDOW
+
+        sid = ausfuehren("whoami.exe", "/user", "/fo", "csv", "/nh").strip().split(",")[-1].strip('"')
+        ausfuehren("icacls.exe", str(pfad), "/reset")
+        ausfuehren("icacls.exe", str(pfad), "/inheritance:r", "/grant:r", f"*{sid}:F")
+        return True
+    except Exception:
+        return False
+
+
+def spotify_speichern(client_id, client_secret, pfad=None):
+    """Speichert die Werte. True, wenn die Datei danach nur fuer den aktuellen Benutzer lesbar ist."""
+    pfad = Path(pfad or spotify_pfad())
+    pfad.touch()
+    geschuetzt = nur_fuer_mich(pfad)  # zuerst schuetzen, dann die Werte hineinschreiben
+    save_json(pfad, {"client_id": client_id.strip(), "client_secret": client_secret.strip()})
+    return geschuetzt
+
+
+def spotify_datei_anlegen(pfad=None):
+    """Legt die leere Datei an; eine vorhandene bleibt inhaltlich unveraendert und wird nur geschuetzt."""
+    pfad = Path(pfad or spotify_pfad())
+    if pfad.exists():
+        nur_fuer_mich(pfad)
+    else:
+        spotify_speichern("", "", pfad)
+
+
+def spotify_laden(pfad=None):
+    try:
+        with open(pfad or spotify_pfad(), "r", encoding="utf-8-sig") as f:  # -sig: Editor speichert evtl. mit BOM
+            daten = json.load(f)
+        return {k: str(daten.get(k) or "").strip() for k in ("client_id", "client_secret")}
+    except Exception:
+        return {"client_id": "", "client_secret": ""}
+
+
+def spotify_fehlt(pfad=None):
+    """None, wenn Client-ID und Secret gesetzt sind, sonst eine Meldung fuer den Nutzer."""
+    daten = spotify_laden(pfad)
+    namen = [name for k, name in (("client_id", "Client-ID"), ("client_secret", "Client-Secret")) if not daten[k]]
+    if not namen:
+        return None
+    return (f"Fuer Spotify fehlt noch: {' und '.join(namen)}. "
+            "Bitte in den Einstellungen unter Spotify-Zugang eintragen.")
+
+
 # ---------------------------------------------------------------- Werkzeuge
 
 
@@ -161,6 +232,8 @@ def datei_lesen(pfad):
         return f"Datei nicht gefunden: {p}"
     if p.is_dir():
         return ordner_auflisten(str(p))
+    if p.resolve().name.lower() == SPOTIFY_DATEI:  # Inhalt darf nie an die KI oder in den Chat
+        return "Diese Datei enthaelt geheime Zugangsdaten und wird nicht gelesen."
     endung = p.suffix.lower()
     try:
         if endung == ".pdf":
@@ -1503,6 +1576,11 @@ class App(ctk.CTk):
         self.geometry("780x720")
         self.minsize(560, 460)
 
+        try:
+            spotify_datei_anlegen()
+        except Exception as e:
+            print(f"Spotify-Datei konnte nicht angelegt werden: {type(e).__name__}")
+
         self.assistent = Assistent(self)
         self.ui_queue = queue.Queue()
         self.anhang = None
@@ -2182,6 +2260,9 @@ class EinstellungsFenster(ctk.CTkToplevel):
         feld("ha_url", "Home-Assistant-Adresse")
         feld("ha_token", "Home-Assistant-Token (Profil > Sicherheit > Langlebige Zugriffstoken)", geheim=True)
 
+        ctk.CTkButton(rahmen, text="Spotify-Zugang eintragen", command=lambda: SpotifyFenster(self)
+                      ).pack(anchor="w", padx=8, pady=(14, 4))
+
         knoepfe = ctk.CTkFrame(self, fg_color="transparent")
         knoepfe.pack(fill="x", padx=16, pady=8)
         ctk.CTkButton(knoepfe, text="Stimme testen", command=self.stimme_testen).pack(side="left", padx=(0, 6))
@@ -2232,6 +2313,49 @@ class EinstellungsFenster(ctk.CTkToplevel):
     def speichern(self):
         save_json(CONFIG_PATH, self.werte())
         self.destroy()
+
+
+class SpotifyFenster(ctk.CTkToplevel):
+    """Eingabe von Client-ID und Client-Secret, verdeckt und nur lokal gespeichert."""
+
+    def __init__(self, master):
+        super().__init__(master)
+        self.title("Spotify-Zugang")
+        self.geometry("520x330")
+        self.transient(master)
+        self.grab_set()
+        daten = spotify_laden()
+        self.felder = {}
+        for schluessel, beschriftung in (("client_id", "Client-ID"), ("client_secret", "Client-Secret")):
+            ctk.CTkLabel(self, text=beschriftung, anchor="w").pack(fill="x", padx=16, pady=(12, 0))
+            e = ctk.CTkEntry(self, show="*")
+            e.insert(0, daten[schluessel])
+            e.pack(fill="x", padx=16)
+            self.felder[schluessel] = e
+        ctk.CTkLabel(self, text=f"Wird nur auf diesem PC gespeichert:\n{spotify_pfad()}", text_color="gray",
+                     wraplength=480, justify="left", anchor="w").pack(fill="x", padx=16, pady=(12, 0))
+        ctk.CTkLabel(self, text=spotify_fehlt() or "Client-ID und Client-Secret sind eingetragen.",
+                     wraplength=480, justify="left", anchor="w").pack(fill="x", padx=16, pady=(8, 0))
+        ctk.CTkButton(self, text="Speichern", command=self.speichern).pack(anchor="e", padx=16, pady=14)
+        self.protocol("WM_DELETE_WINDOW", self.schliessen)
+
+    def speichern(self):
+        try:
+            geschuetzt = spotify_speichern(self.felder["client_id"].get(), self.felder["client_secret"].get())
+        except Exception as e:
+            messagebox.showerror(APP_NAME, f"Speichern fehlgeschlagen: {type(e).__name__}", parent=self)
+            return
+        if not geschuetzt:
+            messagebox.showwarning(APP_NAME, "Gespeichert, aber die Dateirechte konnten nicht eingeschraenkt werden.",
+                                   parent=self)
+        elif spotify_fehlt():
+            messagebox.showinfo(APP_NAME, spotify_fehlt(), parent=self)
+        self.schliessen()
+
+    def schliessen(self):
+        master = self.master
+        self.destroy()
+        master.grab_set()
 
 
 def fehler_protokollieren():
@@ -2315,6 +2439,18 @@ def selbsttest():
             assert lokaler_befehl(satz) == erwartet, f"{satz!r} -> {lokaler_befehl(satz)!r}"
 
     pruefe("Befehle Update / Neustart", befehle_test)
+
+    def spotify_test():
+        with tempfile.TemporaryDirectory() as ordner:  # nie die echte Datei anfassen
+            pfad = Path(ordner) / SPOTIFY_DATEI
+            spotify_datei_anlegen(pfad)
+            assert spotify_laden(pfad) == {"client_id": "", "client_secret": ""}
+            assert "Client-ID und Client-Secret" in spotify_fehlt(pfad)
+            assert spotify_speichern("test-id", "test-geheim", pfad), "Dateirechte nicht gesetzt"
+            assert spotify_fehlt(pfad) is None
+            assert "test-geheim" not in datei_lesen(str(pfad))
+
+    pruefe("Spotify-Zugangsdaten", spotify_test)
 
     def ausbau_test():
         import selbstausbau as sa

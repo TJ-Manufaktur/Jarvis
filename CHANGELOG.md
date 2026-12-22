@@ -1,5 +1,13 @@
 # Änderungen
 
+## 1.0.5
+- Du kannst deine Spotify Client-ID und dein Client-Secret jetzt lokal in Jarvis eintragen.
+- Jarvis legt beim Start die Datei spotify_config.json mit leeren Feldern an und beschränkt den Zugriff auf deinen Windows-Benutzer.
+- In den Einstellungen gibt es den Knopf "Spotify-Zugang eintragen", der ein Fenster mit verdeckten Eingabefeldern öffnet.
+- Eine Prüffunktion meldet verständlich, ob Client-ID oder Client-Secret fehlen. Die Meldung siehst du im Eingabefenster.
+- Jarvis verweigert das Lesen dieser Datei, auch wenn du sie als Anhang auswählst, damit die Werte nicht an die KI oder in den Chat gelangen.
+- Der Selbsttest hat eine Prüfung dafür bekommen, die mit einer temporären Datei arbeitet. Neue Werkzeuge für die KI gibt es noch nicht.
+
 ## 1.0.4
 - Text auf dem Wallpaper erscheint Wort für Wort genau dann, wenn Jarvis es ausspricht (statt vorher und zu schnell)
 - Beim Unterbrechen bleibt auf dem Wallpaper nur stehen, was wirklich gesagt wurde
