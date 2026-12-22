@@ -28,7 +28,7 @@ import customtkinter as ctk
 from tkinter import filedialog, messagebox
 
 APP_NAME = "Jarvis"
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.1.1"
 
 
 def ressource(name):
@@ -1946,8 +1946,9 @@ class App(ctk.CTk):
         import updater
 
         ende = time.time() + 25 * 60
+        time.sleep(150)          # Bauen dauert mindestens ca. 3 Minuten
         while time.time() < ende:
-            time.sleep(30)
+            time.sleep(60)       # schont das Anfrage-Limit von GitHub
             try:
                 info = updater.check(APP_VERSION)
             except Exception:

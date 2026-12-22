@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import urllib.error
 import urllib.request
 
 REPO = "TJ-Manufaktur/Jarvis"
@@ -34,9 +35,35 @@ def _get(url, version, timeout=20):
         return r.read()
 
 
+def _check_ohne_api(aktuelle_version):
+    """Ausweichweg ohne GitHub-API (die erlaubt ohne Anmeldung nur 60 Anfragen pro Stunde):
+    github.com/.../releases/latest leitet auf .../releases/tag/v<Version> weiter."""
+    req = urllib.request.Request(f"https://github.com/{REPO}/releases/latest", headers={"User-Agent": f"Jarvis/{aktuelle_version}"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        ziel = r.geturl()
+    if "/releases/tag/" not in ziel:
+        raise RuntimeError("Kein Release auf GitHub gefunden.")
+    tag = ziel.rsplit("/releases/tag/", 1)[1].split("?")[0].split("#")[0]
+    basis = f"https://github.com/{REPO}/releases/download/{tag}/"
+    return {
+        "available": _v(tag) > _v(aktuelle_version),
+        "current": aktuelle_version,
+        "latest": tag.lstrip("vV"),
+        "notes": "",
+        "setup_url": basis + SETUP_ASSET,
+        "sha_url": basis + SETUP_ASSET + ".sha256",
+        "page": ziel,
+    }
+
+
 def check(aktuelle_version):
     """Gibt {'available', 'current', 'latest', 'notes', 'setup_url', 'sha_url'} zurueck."""
-    daten = json.loads(_get(API_LATEST, aktuelle_version))
+    try:
+        daten = json.loads(_get(API_LATEST, aktuelle_version))
+    except urllib.error.HTTPError as e:
+        if e.code in (403, 429):          # Anfrage-Limit der API erreicht -> Ausweichweg
+            return _check_ohne_api(aktuelle_version)
+        raise
     neueste = daten.get("tag_name", "")
     dateien = {a["name"]: a["browser_download_url"] for a in daten.get("assets", [])}
     return {

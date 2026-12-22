@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.1.1
+- Update-Prüfung funktioniert auch, wenn GitHub das Anfrage-Limit erreicht (Ausweichweg ohne API)
+- Nach dem Selbst-Ausbau fragt Jarvis seltener bei GitHub nach
+
 ## 1.1.0
 - Einstellbarer Charakter: Butler, Einsatzroboter im TARS-Stil (Deadpan-Humor), Kumpel, Frech, Sachlich
 - Neue Regler Ehrlichkeit und Gesprächigkeit, eigene Charakter-Beschreibung; per Sprache verstellbar („Ehrlichkeit auf 90 Prozent“)
