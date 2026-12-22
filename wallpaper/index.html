@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Jarvis HUD</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+</style>
+</head>
+<body>
+<canvas id="hud"></canvas>
+<script>
+/* Jarvis HUD - Live-Wallpaper fuer Wallpaper Engine (oder jeden Browser).
+   Holt den Zustand von Jarvis ueber http://127.0.0.1:8765/status.
+   Mit ?demo in der Adresse laeuft eine Vorfuehrung ohne Jarvis. */
+
+const einstellungen = { farbe: [0.25, 0.82, 1.0], groesse: 1.0, position: "mitte", port: 8765 };
+const demo = location.search.includes("demo");
+
+// Wallpaper-Engine-Einstellungen
+window.wallpaperPropertyListener = {
+  applyUserProperties(p) {
+    if (p.hudfarbe) einstellungen.farbe = p.hudfarbe.value.split(" ").map(Number);
+    if (p.hudgroesse) einstellungen.groesse = p.hudgroesse.value / 100;
+    if (p.hudposition) einstellungen.position = p.hudposition.value;
+    if (p.port) einstellungen.port = Number(p.port.value) || 8765;
+    hintergrundZeichnen();
+  }
+};
+
+const cv = document.getElementById("hud");
+const ctx = cv.getContext("2d");
+let B = 0, H = 0, dpr = 1;
+const hg = document.createElement("canvas");   // statischer Hintergrund
+const hgx = hg.getContext("2d");
+
+function farbe(a = 1, hell = 0) {
+  const [r, g, b] = einstellungen.farbe;
+  const m = (x) => Math.round(Math.min(255, x * 255 + hell));
+  return `rgba(${m(r)},${m(g)},${m(b)},${a})`;
+}
+
+function groesseAnpassen() {
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  B = window.innerWidth; H = window.innerHeight;
+  cv.width = B * dpr; cv.height = H * dpr;
+  hg.width = cv.width; hg.height = cv.height;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  hintergrundZeichnen();
+}
+
+function hintergrundZeichnen() {
+  if (!B) return;
+  hgx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const g = hgx.createRadialGradient(B * 0.5, H * 0.5, 0, B * 0.5, H * 0.5, Math.max(B, H) * 0.75);
+  g.addColorStop(0, "#06121c"); g.addColorStop(0.55, "#030a11"); g.addColorStop(1, "#000000");
+  hgx.fillStyle = g; hgx.fillRect(0, 0, B, H);
+  // feines Sechseck-Raster
+  const s = 26, h = s * Math.sqrt(3) / 2;
+  hgx.strokeStyle = farbe(0.045); hgx.lineWidth = 1;
+  for (let y = -s, zeile = 0; y < H + s; y += h, zeile++) {
+    for (let x = -s + (zeile % 2 ? s * 0.75 : 0); x < B + s; x += s * 1.5) {
+      hgx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const w = Math.PI / 3 * i;
+        hgx.lineTo(x + Math.cos(w) * s / 2, y + Math.sin(w) * s / 2);
+      }
+      hgx.closePath(); hgx.stroke();
+    }
+  }
+  // Vignette
+  const v = hgx.createRadialGradient(B / 2, H / 2, Math.min(B, H) * 0.3, B / 2, H / 2, Math.max(B, H) * 0.8);
+  v.addColorStop(0, "rgba(0,0,0,0)"); v.addColorStop(1, "rgba(0,0,0,0.75)");
+  hgx.fillStyle = v; hgx.fillRect(0, 0, B, H);
+}
+window.addEventListener("resize", groesseAnpassen);
+
+// ---------------------------------------------------------------- Zustand
+let status = { online: false, zustand: "offline", name: "JARVIS", frage: "", antwort: "", humor: 0, cpu: null, ram: null, modell: "" };
+let letzteAntwort = "", tippStart = 0;
+
+async function abfragen() {
+  if (demo) return;
+  try {
+    const r = await fetch(`http://127.0.0.1:${einstellungen.port}/status`, { cache: "no-store" });
+    const d = await r.json();
+    status = Object.assign({ online: true }, d);
+  } catch (e) {
+    status.online = false; status.zustand = "offline";
+  }
+}
+setInterval(abfragen, 300);
+
+// Vorfuehrung
+if (demo) {
+  const ablauf = [
+    ["bereit", "", ""],
+    ["hoert", "", ""],
+    ["denkt", "Wie warm ist es im Wohnzimmer?", ""],
+    ["spricht", "Wie warm ist es im Wohnzimmer?", "Angenehme 21,5 Grad, Sir. Die Heizung arbeitet, Sie müssen also keinen Pullover holen."],
+  ];
+  let i = 0;
+  const weiter = () => {
+    const [z, f, a] = ablauf[i % ablauf.length];
+    status = { online: true, zustand: z, name: "JARVIS", frage: f, antwort: a, humor: 60,
+               cpu: 12 + Math.random() * 20, ram: 48 + Math.random() * 6, modell: "gemini-3.5-flash-lite" };
+    i++;
+  };
+  const stufe = new URLSearchParams(location.search).get("demo");
+  if (["bereit", "hoert", "denkt", "spricht", "offline"].includes(stufe)) {
+    const e = ablauf.find(x => x[0] === stufe) || ["offline", "", ""];
+    status = { online: stufe !== "offline", zustand: stufe, name: "JARVIS", frage: e[1] || "Wie warm ist es im Wohnzimmer?",
+               antwort: e[2] || "Angenehme 21,5 Grad, Sir. Die Heizung arbeitet, Sie müssen also keinen Pullover holen.",
+               humor: 60, cpu: 23, ram: 51, modell: "gemini-3.5-flash-lite" };
+    if (stufe === "bereit" || stufe === "hoert") status.frage = status.antwort = "";
+    if (stufe === "denkt") status.antwort = "";
+  } else { weiter(); setInterval(weiter, 4000); }
+}
+
+// ---------------------------------------------------------------- Zeichnen
+const ZUSTAENDE = {
+  offline: "OFFLINE", bereit: "BEREIT", hoert: "HÖRE ZU", denkt: "ANALYSIERE", spricht: "SPRICHT"
+};
+let t0 = performance.now(), letzte = t0;
+let rot = [0, 0, 0, 0], tempo = 1, puls = 0, energie = 0;
+const balken = new Array(72).fill(0);
+const wellen = [];
+
+function bogen(x, y, r, a1, a2, breite, alpha) {
+  ctx.beginPath(); ctx.arc(x, y, r, a1, a2);
+  ctx.lineWidth = breite; ctx.strokeStyle = farbe(alpha); ctx.stroke();
+}
+
+function zeilenUmbruch(text, maxBreite) {
+  const woerter = text.split(" "); const zeilen = []; let z = "";
+  for (const w of woerter) {
+    const test = z ? z + " " + w : w;
+    if (ctx.measureText(test).width > maxBreite && z) { zeilen.push(z); z = w; } else z = test;
+  }
+  if (z) zeilen.push(z);
+  return zeilen;
+}
+
+function rahmen(x, y, b, h, titel) {
+  ctx.strokeStyle = farbe(0.35); ctx.lineWidth = 1;
+  const e = 10;
+  ctx.beginPath();
+  ctx.moveTo(x + e, y); ctx.lineTo(x + b, y); ctx.lineTo(x + b, y + h - e); ctx.lineTo(x + b - e, y + h);
+  ctx.lineTo(x, y + h); ctx.lineTo(x, y + e); ctx.closePath(); ctx.stroke();
+  ctx.fillStyle = farbe(0.04); ctx.fill();
+  ctx.fillStyle = farbe(0.9); ctx.fillRect(x, y + e + 2, 2, 18);
+  if (titel) {
+    ctx.font = "600 11px Consolas, 'Segoe UI', monospace"; ctx.fillStyle = farbe(0.75);
+    ctx.fillText(titel, x + 12, y + 20);
+  }
+}
+
+function anzeigeBalken(x, y, b, wert, beschriftung) {
+  ctx.font = "11px Consolas, monospace"; ctx.fillStyle = farbe(0.6);
+  ctx.fillText(beschriftung, x, y);
+  ctx.textAlign = "right"; ctx.fillText(wert == null ? "--" : `${Math.round(wert)}%`, x + b, y); ctx.textAlign = "left";
+  const teile = 24, luecke = 2, tb = (b - (teile - 1) * luecke) / teile;
+  const voll = wert == null ? 0 : Math.round(teile * wert / 100);
+  for (let i = 0; i < teile; i++) {
+    ctx.fillStyle = farbe(i < voll ? 0.85 : 0.12);
+    ctx.fillRect(x + i * (tb + luecke), y + 6, tb, 6);
+  }
+}
+
+function zeichnen(jetzt) {
+  const dt = Math.min(0.05, (jetzt - letzte) / 1000); letzte = jetzt;
+  const zeit = (jetzt - t0) / 1000;
+  const z = status.online ? status.zustand : "offline";
+
+  ctx.drawImage(hg, 0, 0, B, H);
+
+  // Zielwerte je Zustand
+  const zielTempo = { offline: 0.15, bereit: 1, hoert: 1.6, denkt: 4.5, spricht: 1.8 }[z] || 1;
+  const zielEnergie = { offline: 0.1, bereit: 0.35, hoert: 0.75, denkt: 0.8, spricht: 1 }[z] || 0.3;
+  tempo += (zielTempo - tempo) * dt * 2;
+  energie += (zielEnergie - energie) * dt * 3;
+  puls = 0.5 + 0.5 * Math.sin(zeit * (z === "hoert" ? 5 : 2));
+
+  const S = Math.min(B, H) * 0.2 * einstellungen.groesse;
+  const cx = einstellungen.position === "links" ? B * 0.3 : einstellungen.position === "rechts" ? B * 0.7 : B * 0.5;
+  const cy = H * 0.46;
+
+  rot[0] += dt * 0.08 * tempo; rot[1] -= dt * 0.22 * tempo; rot[2] += dt * 0.35 * tempo; rot[3] -= dt * 0.6 * tempo;
+
+  ctx.save();
+  ctx.globalAlpha = z === "offline" ? 0.4 : 1;
+  ctx.globalCompositeOperation = "lighter";
+  ctx.shadowColor = farbe(0.9); ctx.shadowBlur = 12 * energie;
+
+  // Aeusserer Skalenring
+  ctx.save(); ctx.translate(cx, cy); ctx.rotate(rot[0]);
+  for (let i = 0; i < 180; i++) {
+    const w = i / 180 * Math.PI * 2, lang = i % 15 === 0 ? 14 : i % 5 === 0 ? 8 : 4;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(w) * S * 1.42, Math.sin(w) * S * 1.42);
+    ctx.lineTo(Math.cos(w) * (S * 1.42 - lang), Math.sin(w) * (S * 1.42 - lang));
+    ctx.lineWidth = 1; ctx.strokeStyle = farbe(i % 15 === 0 ? 0.7 : 0.3); ctx.stroke();
+  }
+  ctx.restore();
+  bogen(cx, cy, S * 1.47, 0, Math.PI * 2, 1, 0.18);
+
+  // Segmentring
+  for (let i = 0; i < 4; i++) {
+    const a = rot[1] + i * Math.PI / 2;
+    bogen(cx, cy, S * 1.25, a, a + Math.PI / 2 - 0.18, 5, 0.55 + 0.3 * energie);
+  }
+  // Gestrichelter Ring
+  ctx.save(); ctx.setLineDash([2, 7]); bogen(cx, cy, S * 1.1, rot[2], rot[2] + Math.PI * 2, 2, 0.45); ctx.restore();
+  // Drei dicke Boegen
+  for (let i = 0; i < 3; i++) {
+    const a = rot[3] + i * Math.PI * 2 / 3;
+    bogen(cx, cy, S * 0.95, a, a + Math.PI / 3.2, 10, 0.25 + 0.45 * energie);
+  }
+  // Denk-Modus: schnelle Datenbogen
+  if (z === "denkt") {
+    for (let i = 0; i < 6; i++) {
+      const a = zeit * (2 + i * 0.7) * (i % 2 ? 1 : -1);
+      bogen(cx, cy, S * (0.78 + i * 0.03), a, a + 0.6, 2, 0.7);
+    }
+  }
+  // Sprech-Modus: Ausschlaege rundherum
+  for (let i = 0; i < balken.length; i++) {
+    let ziel = 0;
+    if (z === "spricht") ziel = Math.max(0, Math.sin(zeit * 9 + i * 0.7) * 0.5 + Math.sin(zeit * 13.7 + i * 1.9) * 0.35 + Math.random() * 0.35);
+    else if (z === "hoert") ziel = 0.15 + 0.12 * Math.sin(zeit * 6 + i * 0.5);
+    balken[i] += (ziel - balken[i]) * dt * 14;
+    const w = i / balken.length * Math.PI * 2 - Math.PI / 2;
+    const r1 = S * 0.62, r2 = r1 + 4 + balken[i] * S * 0.22;
+    ctx.beginPath(); ctx.moveTo(cx + Math.cos(w) * r1, cy + Math.sin(w) * r1);
+    ctx.lineTo(cx + Math.cos(w) * r2, cy + Math.sin(w) * r2);
+    ctx.lineWidth = 3; ctx.strokeStyle = farbe(0.35 + balken[i] * 0.6); ctx.stroke();
+  }
+  // Zuhoer-Wellen
+  if (z === "hoert" && Math.random() < dt * 2.2) wellen.push({ r: S * 0.5, a: 0.8 });
+  for (let i = wellen.length - 1; i >= 0; i--) {
+    const w = wellen[i]; w.r += dt * S * 0.9; w.a -= dt * 0.55;
+    if (w.a <= 0) { wellen.splice(i, 1); continue; }
+    bogen(cx, cy, w.r, 0, Math.PI * 2, 2, w.a * 0.6);
+  }
+  // Kreisende Punkte
+  for (let i = 0; i < 3; i++) {
+    const a = zeit * 0.5 * tempo + i * Math.PI * 2 / 3, r = S * 1.33;
+    ctx.beginPath(); ctx.arc(cx + Math.cos(a) * r, cy + Math.sin(a) * r, 3, 0, Math.PI * 2);
+    ctx.fillStyle = farbe(0.9); ctx.fill();
+  }
+
+  // Kern
+  const kr = S * (0.5 + 0.02 * puls * energie);
+  const kg = ctx.createRadialGradient(cx, cy, 0, cx, cy, kr);
+  kg.addColorStop(0, farbe(0.55 * energie + 0.08, 120));
+  kg.addColorStop(0.45, farbe(0.22 * energie + 0.04));
+  kg.addColorStop(1, farbe(0));
+  ctx.fillStyle = kg; ctx.beginPath(); ctx.arc(cx, cy, kr, 0, Math.PI * 2); ctx.fill();
+  bogen(cx, cy, S * 0.5, 0, Math.PI * 2, 2, 0.75);
+  bogen(cx, cy, S * 0.44, 0, Math.PI * 2, 1, 0.35);
+  ctx.restore();
+
+  // Kern-Schrift
+  ctx.textAlign = "center";
+  ctx.shadowColor = farbe(1); ctx.shadowBlur = 16;
+  ctx.font = `300 ${Math.round(S * 0.17)}px 'Segoe UI', 'Bahnschrift', sans-serif`;
+  ctx.fillStyle = farbe(0.95, 60);
+  const name = (status.name || "JARVIS").toUpperCase().split("").join("\u2009");
+  ctx.fillText(name, cx, cy + S * 0.05);
+  ctx.shadowBlur = 6;
+  ctx.font = `600 ${Math.round(S * 0.065)}px Consolas, monospace`;
+  ctx.fillStyle = z === "offline" ? "rgba(255,110,95,0.8)" : farbe(0.55 + 0.4 * puls);
+  ctx.fillText(ZUSTAENDE[z] || z.toUpperCase(), cx, cy + S * 0.2);
+  ctx.shadowBlur = 0;
+  ctx.textAlign = "left";
+
+  // Linkes Panel: Uhr und System
+  // oben rechts, damit die Desktop-Symbole links frei bleiben
+  const pb = Math.max(220, Math.min(300, B * 0.16)), px = B - pb - 40, py = 40;
+  rahmen(px, py, pb, 210, "SYSTEMSTATUS");
+  const d = new Date();
+  ctx.font = "200 46px 'Segoe UI', 'Bahnschrift', sans-serif"; ctx.fillStyle = farbe(0.95, 50);
+  ctx.fillText(d.toLocaleTimeString("de-DE"), px + 14, py + 78);
+  ctx.font = "12px Consolas, monospace"; ctx.fillStyle = farbe(0.6);
+  ctx.fillText(d.toLocaleDateString("de-DE", { weekday: "long", day: "2-digit", month: "long", year: "numeric" }).toUpperCase(), px + 14, py + 100);
+  anzeigeBalken(px + 14, py + 132, pb - 28, status.cpu, "CPU");
+  anzeigeBalken(px + 14, py + 162, pb - 28, status.ram, "SPEICHER");
+  ctx.font = "11px Consolas, monospace";
+  ctx.fillStyle = status.online ? farbe(0.8) : "rgba(255,90,80,0.85)";
+  ctx.fillText(status.online ? "\u25CF VERBUNDEN" : "\u25CF KEINE VERBINDUNG", px + 14, py + 196);
+  ctx.fillStyle = farbe(0.5); ctx.textAlign = "right";
+  ctx.fillText(`HUMOR ${status.humor ?? "--"}%`, px + pb - 14, py + 196); ctx.textAlign = "left";
+
+  // Protokoll unter dem Kern
+  if (status.antwort !== letzteAntwort) { letzteAntwort = status.antwort; tippStart = jetzt; }
+  const tb = Math.min(720, B * 0.42), tx = cx - tb / 2, ty = cy + S * 1.62;
+  if (z !== "offline" && (status.frage || status.antwort)) {
+    ctx.font = "14px 'Segoe UI', sans-serif";
+    const zeichen = Math.floor((jetzt - tippStart) / 18);
+    const antwort = (status.antwort || "").slice(0, zeichen);
+    const zFrage = status.frage ? zeilenUmbruch("\u203A " + status.frage, tb - 28).slice(-2) : [];
+    const zAntwort = antwort ? zeilenUmbruch(antwort, tb - 28).slice(-4) : [];
+    const hoehe = 30 + (zFrage.length + zAntwort.length) * 20 + (zFrage.length && zAntwort.length ? 6 : 0);
+    rahmen(tx, ty, tb, hoehe, "");
+    let y = ty + 24;
+    ctx.fillStyle = farbe(0.55);
+    for (const l of zFrage) { ctx.fillText(l, tx + 14, y); y += 20; }
+    if (zFrage.length) y += 6;
+    ctx.fillStyle = farbe(0.95, 70);
+    for (const l of zAntwort) { ctx.fillText(l, tx + 14, y); y += 20; }
+  }
+
+  // Rechte Ecke: kleine Kennung
+  ctx.font = "11px Consolas, monospace"; ctx.fillStyle = farbe(0.35); ctx.textAlign = "right";
+  ctx.fillText(`KERN ${status.modell ? status.modell.toUpperCase() : "--"}`, B - 40, py + 232);
+  ctx.textAlign = "left";
+
+  // Abtastlinie
+  const sy = (zeit * 60) % (H + 200) - 100;
+  const sl = ctx.createLinearGradient(0, sy - 40, 0, sy + 40);
+  sl.addColorStop(0, farbe(0)); sl.addColorStop(0.5, farbe(0.035)); sl.addColorStop(1, farbe(0));
+  ctx.fillStyle = sl; ctx.fillRect(0, sy - 40, B, 80);
+
+  requestAnimationFrame(zeichnen);
+}
+
+groesseAnpassen();
+requestAnimationFrame(zeichnen);
+</script>
+</body>
+</html>

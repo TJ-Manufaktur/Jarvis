@@ -1,0 +1,23 @@
+@echo off
+chcp 65001 >nul
+REM Baut Jarvis lokal (Ordner dist\Jarvis) - normalerweise macht das GitHub automatisch
+cd /d "%~dp0"
+where py >nul 2>nul && (set PY=py -3) || (set PY=python)
+if not exist venv\Scripts\python.exe %PY% -m venv venv
+venv\Scripts\python.exe -m pip install --upgrade pip
+venv\Scripts\python.exe -m pip install -r requirements.txt -r optional.txt pyinstaller
+venv\Scripts\python.exe -c "import openwakeword.utils as u; u.download_models(['hey_jarvis'])"
+venv\Scripts\python.exe -m PyInstaller --noconfirm --clean --windowed --name Jarvis --icon icon.ico ^
+  --add-data "wallpaper;wallpaper" --add-data "icon.ico;." ^
+  --collect-data customtkinter --collect-all openwakeword --collect-all onnxruntime ^
+  --collect-all pvporcupine --collect-all edge_tts --collect-all speech_recognition ^
+  --hidden-import pyttsx3.drivers --hidden-import pyttsx3.drivers.sapi5 ^
+  --hidden-import pystray._win32 --hidden-import psutil --hidden-import updater ^
+  assistent.py
+echo.
+echo Selbsttest:
+start /wait "" dist\Jarvis\Jarvis.exe --selftest
+type "%TEMP%\jarvis_selftest.txt"
+echo.
+echo Fertig: dist\Jarvis\Jarvis.exe
+pause

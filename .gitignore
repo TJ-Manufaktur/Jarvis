@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+venv/
+.venv/
+build/
+dist/
+dist-installer/
+release/
+*.spec
+jarvis_fehler.log

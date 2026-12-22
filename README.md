@@ -1,0 +1,118 @@
+# Jarvis
+
+Persönlicher KI-Butler für Windows: Chat per Text oder Sprache, Aktivierungswort „Hey Jarvis“, natürliche Stimme,
+einstellbarer Humor, HUD-Live-Wallpaper, Bildschirm ansehen, Dateien und Webseiten lesen, Programme starten,
+Fenster steuern und Home Assistant bedienen.
+
+## Installation
+
+**Empfohlen – Installer**
+1. Unter [Releases](https://github.com/TJ-Manufaktur/Jarvis/releases/latest) die Datei `Jarvis-Setup.exe`
+   herunterladen und starten.
+2. Der Installer lädt die neueste Version direkt von GitHub, prüft die Prüfsumme und installiert nach
+   `%LOCALAPPDATA%\Programs\Jarvis` (keine Admin-Rechte nötig). Eine **Verknüpfung auf dem Desktop** wird angelegt,
+   auf Wunsch auch ein **Autostart** beim Anmelden.
+3. Windows-SmartScreen warnt evtl. („Unbekannter Herausgeber“), weil der Installer nicht signiert ist:
+   „Weitere Informationen“ → „Trotzdem ausführen“.
+
+**Updates** kommen automatisch: Beim Start prüft Jarvis GitHub auf eine neue Version (abschaltbar in den
+Einstellungen, dort auch „Nach Updates suchen“). Nach Bestätigung wird der Installer im Hintergrund geladen,
+Jarvis beendet, aktualisiert und neu gestartet. Einstellungen und Gedächtnis bleiben erhalten.
+
+**Neue Version veröffentlichen (für Entwickler)**
+1. Änderungen machen, `APP_VERSION` in `assistent.py` erhöhen (z. B. `1.0.1`), Eintrag in `CHANGELOG.md`.
+2. Auf `main` pushen. GitHub Actions baut die .exe und den Installer, führt den Selbsttest aus und
+   veröffentlicht das Release `v1.0.1`. Alle installierten Jarvis-Versionen bieten das Update beim nächsten Start an.
+
+**Alternativ aus dem Quellcode:** Python 3.11 oder 3.12 installieren („Add python.exe to PATH“ anhaken),
+`start.bat` doppelklicken (`start_mit_fehleranzeige.bat` zeigt Fehler an, `exe_bauen.bat` baut eine lokale .exe).
+
+## Erste Schritte
+1. Jarvis über die Desktop-Verknüpfung starten → **Einstellungen**.
+2. **KI-Anbieter** wählen (siehe unten) und ggf. Schlüssel eintragen, mit **„Stimme testen“** die Stimme prüfen, **Speichern**.
+3. „Hey Jarvis“ sagen – oder auf **Sprechen** klicken.
+
+Selbsttest: `Jarvis.exe --selftest` (Ergebnis in `%TEMP%\jarvis_selftest.txt`).
+Fehlerprotokoll: `%LOCALAPPDATA%\Jarvis\jarvis_fehler.log`.
+
+## KI-Anbieter
+
+| Anbieter | Kosten | Einrichtung | Hinweis |
+|---|---|---|---|
+| **Google Gemini** (Standard) | kostenlos mit Tageslimit | Auf aistudio.google.com mit Google-Konto anmelden → „Get API key“ → Schlüssel in die Einstellungen | Im kostenlosen Tarif darf Google deine Eingaben zur Verbesserung nutzen. Nichts Vertrauliches zeigen. |
+| **OpenRouter** | Modelle mit „:free“ kostenlos, sonst Guthaben | openrouter.ai → Keys | Gratis nur 50 Anfragen pro Tag; eine Frage an Jarvis kann mehrere Anfragen brauchen. |
+| **Ollama** | komplett kostenlos, läuft auf deinem PC | ollama.com installieren, dann z. B. `ollama pull llama3.1` | Braucht eine gute Grafikkarte; ohne ist es langsam. Bildschirm-Analyse nur mit Bild-Modellen. |
+
+| **Claude über dein Abo** | keine Extrakosten, zählt zu deinen Abo-Limits | Claude Code installieren und anmelden (siehe unten) | Pro-, Max-, Ultra- oder Team-Abo nötig. Pro Antwort 2–5 Sekunden langsamer, weil jedes Mal Claude Code startet. |
+
+Beim Wechsel des Anbieters trägt das Programm automatisch ein passendes Modell ein.
+
+### Claude über dein Claude-Abo einrichten
+
+Jarvis nutzt dafür die offizielle Kommandozeile **Claude Code** („claude -p“). Die Nutzung läuft über deine normale Claude-Anmeldung und zählt zu den Limits deines Abos, also dieselben Limits wie im Chat.
+
+1. **PowerShell** öffnen (Windows-Taste, „PowerShell“ tippen) und eingeben:
+   `irm https://claude.ai/install.ps1 | iex`
+2. Ein **neues** PowerShell-Fenster öffnen und `claude` eingeben. Es öffnet sich der Browser, dort mit deinem Claude-Konto anmelden. Danach das Fenster mit `/exit` schließen.
+3. In Jarvis unter Einstellungen den Anbieter **„Claude über dein Claude-Abo“** wählen. Modell: `haiku` (schnell, Standard) oder `sonnet` (klüger, verbraucht dein Limit schneller).
+
+Prüfen, ob es klappt: In PowerShell `claude --version` eingeben, das sollte eine Versionsnummer zeigen.
+
+## Bedienung
+
+- **„Hey Jarvis“** bzw. **„Jarvis“** sagen → kurzer Piepton → Frage stellen. Während er antwortet, hört er nicht zu, damit er sich nicht selbst hört.
+- Schalter **„Lauschen“** unten rechts schaltet das Aktivierungswort an und aus.
+- **Humor-Regler**: 0 % = rein sachlich, 50 % = trockene Randbemerkungen, 100 % = frech-sarkastischer Butler. Per Sprache: „Jarvis, Humor auf 80 Prozent“ oder „sei mal ernster“.
+- **Stimmen**: Conrad (Deutsch, ruhig, tief) ist Standard. Mit **Ryan** (britisch) antwortet er auf Englisch und klingt am meisten nach Butler.
+
+## Jarvis im Hintergrund mit HUD-Wallpaper
+
+Jarvis kann unsichtbar im Hintergrund laufen. Als Oberfläche dient dann ein animiertes Live-Wallpaper: Es zeigt, ob er bereit ist, zuhört, nachdenkt oder spricht, dazu Uhrzeit, CPU/Speicher und das letzte Gespräch. Deine Desktop-Symbole und Fenster kannst du ganz normal benutzen.
+
+**Wallpaper einrichten (Wallpaper Engine):**
+1. Wallpaper Engine öffnen → unten links **„Wallpaper öffnen“** → **„Aus Datei öffnen“**.
+2. `index.html` im Wallpaper-Ordner auswählen. Den Ordner öffnest du in Jarvis unter **Einstellungen → „Wallpaper-Ordner öffnen“** oder über das Startmenü (**„Jarvis HUD-Wallpaper-Ordner“**). Normalerweise: `%LOCALAPPDATA%\Programs\Jarvis\_internal\wallpaper\index.html`.
+3. Rechts in den Wallpaper-Einstellungen kannst du **Farbe, Größe und Position** (Mitte/Links/Rechts) anpassen.
+
+Ohne Wallpaper Engine kannst du `wallpaper\index.html` auch einfach im Browser öffnen (F11 für Vollbild). Mit `index.html?demo` läuft eine Vorführung ohne Jarvis.
+
+**Jarvis in den Hintergrund schicken:**
+- Knopf **„Ausblenden“** oder Fenster schließen (X): Jarvis läuft weiter, unten rechts im Infobereich erscheint ein Symbol. Rechtsklick darauf → „Fenster anzeigen“ oder „Beenden“.
+- In den Einstellungen **„Beim Start direkt im Hintergrund laufen“** anhaken: Dann startet Jarvis gleich unsichtbar.
+- Rückfragen (z. B. „Datei speichern?“) holen das Fenster automatisch nach vorn.
+
+Die Verbindung zum Wallpaper läuft über `127.0.0.1:8765`, also nur auf deinem PC, nicht im Netzwerk.
+
+## Was du sagen kannst
+
+- „Was siehst du auf meinem Bildschirm?“
+- „Fasse die angehängte PDF zusammen“ (Knopf **Datei anhängen**)
+- „Such nach dem Preis vom Home Assistant Green“
+- „Merk dir, dass ich Kleinunternehmer bin“ / „Vergiss alles zu XY“
+- „Starte Steam“ / „Öffne Bambu Studio“ / „Starte Counter-Strike“ (auch Store-Apps und Steam-Spiele)
+- „Minimiere Chrome“ / „Maximiere Spotify“ / „Zeig mir den Desktop“ / „Hol Discord nach vorn“
+- „Schließ den Editor“ (das Programm fragt selbst, ob du speichern willst)
+- „Öffne youtube.de“ / „Öffne meinen Downloads-Ordner“
+- „Mach das Licht im Büro aus“ / „Wie viel Strom erzeugt die PV gerade?“
+
+## Wenn etwas nicht geht
+
+- **Spracherkennung bricht beim Sprechen ab**: In den Einstellungen die **Sprechpause** erhöhen (z. B. 2.0 Sekunden). Das ist die Stille, nach der Jarvis annimmt, dass du fertig bist.
+- **Programm wird nicht gefunden**: Sag den Namen so, wie er im Startmenü steht. Jarvis sucht dann ähnliche Namen und fragt nach, wenn es mehrere gibt.
+
+- **Aktivierungswort startet nicht**: In der Statuszeile steht der Grund. Meist fehlt `pyaudio` oder `openwakeword`. Klicken auf **Sprechen** funktioniert trotzdem.
+- **Stimme klingt nach Windows-Standard**: Die Neural-Stimmen brauchen Internet. Ohne Internet springt die Windows-Stimme ein.
+- **„Limit erreicht“**: Das Tageslimit des Anbieters ist voll. Morgen geht es weiter, oder Anbieter wechseln.
+- **Modell nicht gefunden**: Der Modellname hat sich geändert. Bei Gemini auf ai.google.dev, bei OpenRouter auf openrouter.ai/models den aktuellen Namen nachsehen.
+
+## Datenschutz
+
+- Das Aktivierungswort wird **lokal** erkannt, dafür geht kein Ton ins Internet.
+- Deine gesprochene Frage geht danach an die Google-Spracherkennung, die Antwort an die Microsoft-Sprachausgabe.
+- Nachrichten, Screenshots und Dateiinhalte gehen an OpenRouter bzw. das gewählte KI-Modell.
+- Dateien schreibt er nur nach Bestätigung, löschen kann er nichts. Bei Schlössern, Alarm, Rollläden und Garagentor fragt er vorher.
+
+## Gespeicherte Dateien
+
+- Einstellungen: `%USERPROFILE%\.ki_assistent.json`
+- Gedächtnis: `%USERPROFILE%\.ki_assistent_gedaechtnis.json`

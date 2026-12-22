@@ -1,0 +1,6 @@
+pyaudio
+onnxruntime
+openwakeword
+pvporcupine
+psutil
+pystray

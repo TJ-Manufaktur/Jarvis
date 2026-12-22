@@ -1,0 +1,15 @@
+{
+  "title": "Jarvis HUD",
+  "description": "Live-Wallpaper fuer den persoenlichen KI-Assistenten Jarvis. Zeigt Zustand, Uhrzeit, Systemwerte und das letzte Gespraech.",
+  "file": "index.html",
+  "type": "web",
+  "general": {
+    "properties": {
+      "hudfarbe": { "order": 0, "text": "HUD-Farbe", "type": "color", "value": "0.25 0.82 1" },
+      "hudgroesse": { "order": 1, "text": "Groesse", "type": "slider", "min": 50, "max": 160, "value": 100 },
+      "hudposition": { "order": 2, "text": "Position", "type": "combo", "value": "mitte",
+        "options": [ { "label": "Mitte", "value": "mitte" }, { "label": "Links", "value": "links" }, { "label": "Rechts", "value": "rechts" } ] },
+      "port": { "order": 3, "text": "Jarvis-Port", "type": "textinput", "value": "8765" }
+    }
+  }
+}
