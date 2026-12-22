@@ -28,7 +28,7 @@ import customtkinter as ctk
 from tkinter import filedialog, messagebox
 
 APP_NAME = "Jarvis"
-APP_VERSION = "1.0.1"
+APP_VERSION = "1.0.2"
 
 
 def ressource(name):
@@ -570,6 +570,15 @@ TOOLS = [
             "entity_id": {"type": "string"},
             "daten_json": {"type": "string", "description": "Optionale Zusatzdaten als JSON-Text, z. B. {\"brightness_pct\": 50}"}},
             "required": ["domain", "service", "entity_id"]}}},
+    {"type": "function", "function": {
+        "name": "jarvis_aktualisieren",
+        "description": "Prueft auf GitHub, ob es eine neue Jarvis-Version gibt, und installiert sie (Jarvis startet danach neu). "
+                       "Nur nutzen, wenn der Nutzer ausdruecklich will, dass DU (Jarvis) dich aktualisierst bzw. nach Updates suchst.",
+        "parameters": {"type": "object", "properties": {"nur_pruefen": {"type": "boolean", "description": "true = nur nachsehen, nicht installieren"}}}}},
+    {"type": "function", "function": {
+        "name": "jarvis_neustarten",
+        "description": "Startet Jarvis (dich selbst) neu. Nur auf ausdruecklichen Wunsch des Nutzers.",
+        "parameters": {"type": "object", "properties": {"grund": {"type": "string"}}}}},
 ]
 
 KRITISCHE_HA_DOMAINS = {"lock", "alarm_control_panel", "cover", "garage_door"}
@@ -683,6 +692,11 @@ class Assistent:
                 except json.JSONDecodeError:
                     return "daten_json ist kein gueltiges JSON."
             return ha_aktion(cfg, domain, args.get("service", ""), args.get("entity_id", ""), daten)
+        if name == "jarvis_aktualisieren":
+            return self.ui.update_per_befehl(nur_pruefen=bool(args.get("nur_pruefen")))
+        if name == "jarvis_neustarten":
+            self.ui.nach_antwort = self.ui.neustarten
+            return "Neustart wird direkt nach deiner Antwort ausgefuehrt. Kuendige ihn kurz an."
         return f"Unbekanntes Werkzeug: {name}"
 
     def api(self, cfg, nachrichten):
@@ -1014,6 +1028,37 @@ def ist_stoppbefehl(text):
     return t == "" and bool(text and text.strip()) or t in STOPP_WOERTER
 
 
+def _befehl_normalisieren(text):
+    t = (text or "").lower()
+    for a, b in (("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("ß", "ss")):
+        t = t.replace(a, b)
+    t = re.sub(r"[^a-z ]", " ", t)
+    t = re.sub(r"\b(hey|jarvis|bitte|mal|sir|jetzt|doch|kannst du|koenntest du|würdest du|wuerdest du|please)\b", " ", t)
+    return re.sub(r"\s+", " ", t).strip()
+
+
+LOKALE_BEFEHLE = [
+    ("update", r"(update|aktualisiere?|updaten|aktualisieren|upgrade) (dich|dich selbst|yourself)( selbst)?"),
+    ("update", r"(dich )?(updaten|aktualisieren|update machen|update installieren|updates installieren)"),
+    ("update", r"(installiere?|installier|lade?|hol|hole) (das |dir das |dein |ein |die )?(neue |neueste |letzte )?(update|version)"),
+    ("pruefen", r"(such|suche|pruef|pruefe|schau|schaue|guck|check) (nach )?(ob es )?(ein |einem |neuen |neue )?(updates?|neue version)( gibt| fuer dich)?"),
+    ("pruefen", r"gibt es (ein |eine )?(update|updates|neue version)( fuer dich)?"),
+    ("pruefen", r"(welche version (hast|bist) du|auf welcher version bist du|version)"),
+    ("neustart", r"(starte?|start) (dich )?neu|neustart(en)?|neu starten|(restart|reboot)( yourself)?|starte dich neu"),
+]
+
+
+def lokaler_befehl(text):
+    """Erkennt kurze, eindeutige Befehle wie 'Update dich' oder 'Starte neu' - ohne KI."""
+    t = _befehl_normalisieren(text)
+    if not t or len(t.split()) > 7:
+        return None
+    for art, muster in LOKALE_BEFEHLE:
+        if re.fullmatch(muster, t):
+            return art
+    return None
+
+
 def mp3_abspielen(pfad):
     """Spielt eine MP3 unter Windows ohne Zusatzpakete ab (winmm/MCI) - abbrechbar ueber SPRACH_STOPP."""
     import ctypes
@@ -1294,6 +1339,7 @@ class App(ctk.CTk):
         self.beschaeftigt = False
         self.lauscher = None
         self.unterbrochen = False
+        self.nach_antwort = None   # z. B. Neustart oder Update, ausgefuehrt nachdem die Antwort gesprochen wurde
         self.bind("<Escape>", lambda e: self.stoppen())
 
         self.chat = ctk.CTkTextbox(self, wrap="word", font=("Segoe UI", 14))
@@ -1423,17 +1469,64 @@ class App(ctk.CTk):
                   "Einstellungen und Gedaechtnis bleiben erhalten.")
         if not messagebox.askyesno("Update verfuegbar", text, parent=self):
             return
+        self.update_installieren(info)
+
+    def update_installieren(self, info):
+        import updater
+
+        hud_setzen(zustand="denkt", antwort=f"Update auf Version {info['latest']} ...")
+        self.status(f"Lade Update {info['latest']} ...")
 
         def laden():
             try:
                 pfad = updater.download_setup(info, self.status)
             except Exception as e:
                 self.im_ui(lambda: messagebox.showerror(APP_NAME, f"Update fehlgeschlagen: {e}", parent=self))
+                self.im_ui(self.lauscher_fortsetzen)
                 return
-            updater.run_setup(pfad)
+            updater.run_setup(pfad)   # der Installer startet Jarvis danach automatisch neu
             self.im_ui(self.beenden)
 
         threading.Thread(target=laden, daemon=True).start()
+
+    def update_per_befehl(self, nur_pruefen=False):
+        """Per Sprache/Text ausgeloest (laeuft im Arbeits-Thread). Gibt den Antworttext zurueck;
+        das eigentliche Update startet erst, nachdem die Antwort gesprochen wurde."""
+        import updater
+
+        anrede = load_config().get("anrede", "Sir")
+        if not updater.is_installed():
+            return (f"Ich laufe gerade aus dem Quellcode, {anrede}, Version {APP_VERSION}. Updates spiele ich nur in der "
+                    "installierten Version selbst ein. Einen Neustart kann ich trotzdem machen.")
+        try:
+            info = updater.check(APP_VERSION)
+        except Exception as e:
+            return f"Ich konnte GitHub gerade nicht erreichen, {anrede}. Fehler: {e}"
+        if not info["available"]:
+            return f"Ich bin auf dem neuesten Stand, {anrede}. Version {APP_VERSION}."
+        if nur_pruefen:
+            return (f"Es gibt eine neue Version, {anrede}: {info['latest']}, installiert ist {APP_VERSION}. "
+                    "Sag 'Update dich', dann spiele ich sie ein.")
+        self.nach_antwort = lambda: self.update_installieren(info)
+        return (f"Version {info['latest']} ist verfuegbar, {anrede}. Ich lade sie jetzt herunter und starte danach neu. "
+                "Einstellungen und Gedaechtnis bleiben erhalten.")
+
+    def neustarten(self):
+        """Startet Jarvis neu: neue Instanz starten (wartet, bis diese hier beendet ist), dann beenden."""
+        import subprocess
+
+        if getattr(sys, "frozen", False):
+            befehl = [sys.executable, "--neustart"]
+        else:
+            befehl = [sys.executable, os.path.abspath(__file__), "--neustart"]
+        flags = 0x00000008 | 0x00000200 if sys.platform == "win32" else 0  # DETACHED_PROCESS | NEW_PROCESS_GROUP
+        try:
+            subprocess.Popen(befehl, creationflags=flags, close_fds=True, cwd=os.path.dirname(befehl[-2] if len(befehl) > 2 else befehl[0]))
+        except Exception as e:
+            messagebox.showerror(APP_NAME, f"Neustart fehlgeschlagen: {e}", parent=self)
+            self.lauscher_fortsetzen()
+            return
+        self.beenden()
 
     # --- Hintergrundmodus
     def ausblenden(self):
@@ -1575,9 +1668,17 @@ class App(ctk.CTk):
     def _arbeiten(self, text, bild, anhang):
         cfg = load_config()
         start = time.time()
+        self.nach_antwort = None
         try:
-            bild_b64 = screenshot_base64() if bild else None
-            antwort = self.assistent.frage(text, bild_b64, anhang[1] if anhang else None)
+            befehl = None if (bild or anhang) else lokaler_befehl(text)
+            if befehl in ("update", "pruefen"):
+                antwort = self.update_per_befehl(nur_pruefen=(befehl == "pruefen"))
+            elif befehl == "neustart":
+                self.nach_antwort = self.neustarten
+                antwort = f"Sehr wohl, {cfg.get('anrede', 'Sir')}. Ich starte neu und bin in wenigen Sekunden zurueck."
+            else:
+                bild_b64 = screenshot_base64() if bild else None
+                antwort = self.assistent.frage(text, bild_b64, anhang[1] if anhang else None)
         except Exception as e:
             traceback.print_exc()
             antwort = f"Fehler: {e}"
@@ -1604,7 +1705,12 @@ class App(ctk.CTk):
                     self.lauscher.sprechend.clear()
         self.beschaeftigt = False
         if self.unterbrochen:
+            self.nach_antwort = None  # "Hey Jarvis, stopp" bricht auch ein angekuendigtes Update/Neustart ab
             return  # der Lausch-Thread nimmt bereits die neue Frage auf
+        if self.nach_antwort:
+            aktion, self.nach_antwort = self.nach_antwort, None
+            self.im_ui(aktion)
+            return
         if SPRACH_STOPP.is_set():
             self.status("Gestoppt.")
         else:
@@ -1835,6 +1941,19 @@ def selbsttest():
 
     pruefe("Unterbrechen / Stopp-Befehle", stopp_test)
 
+    def befehle_test():
+        faelle = {
+            "Hey Jarvis, update dich": "update", "Aktualisiere dich bitte": "update", "Installiere das Update": "update",
+            "Such nach Updates": "pruefen", "Gibt es ein Update?": "pruefen", "Welche Version hast du?": "pruefen",
+            "Starte neu": "neustart", "Jarvis, starte dich neu.": "neustart", "Neustart": "neustart",
+            "Gibt es ein Update fuer Windows 11 und wie installiere ich das?": None,
+            "Starte Spotify": None, "Mach das Licht an": None,
+        }
+        for satz, erwartet in faelle.items():
+            assert lokaler_befehl(satz) == erwartet, f"{satz!r} -> {lokaler_befehl(satz)!r}"
+
+    pruefe("Befehle Update / Neustart", befehle_test)
+
     def wakeword_modell():
         from openwakeword.model import Model
 
@@ -1858,6 +1977,11 @@ if __name__ == "__main__":
     if "--selftest" in sys.argv:
         sys.exit(0 if selbsttest() else 1)
     log = fehler_protokollieren()
+    if "--neustart" in sys.argv:
+        ende = time.time() + 20
+        while time.time() < ende and laeuft_bereits(load_config().get("hud_port", 8765)):
+            time.sleep(0.5)
+        time.sleep(0.5)
     if laeuft_bereits(load_config().get("hud_port", 8765)):
         messagebox.showinfo(APP_NAME, "Jarvis laeuft bereits (Symbol unten rechts im Infobereich).")
         sys.exit(0)

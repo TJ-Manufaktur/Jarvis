@@ -1,5 +1,11 @@
 # Änderungen
 
+## 1.0.2
+- Per Sprache oder Text updaten: „Update dich“, „Such nach Updates“, „Welche Version hast du?“
+- Per Sprache oder Text neu starten: „Starte neu“
+- Kurze Befehle funktionieren auch ohne KI-Anbieter; frei formulierte Wünsche erkennt die KI
+- „Hey Jarvis, stopp“ während der Ansage bricht ein angekündigtes Update/einen Neustart ab
+
 ## 1.0.1
 - Unterbrechen wie bei Alexa: „Hey Jarvis“ sagen, während er spricht – er verstummt sofort und hört zu
 - „Hey Jarvis, stopp“ (oder „danke“, „sei still“, „vergiss es“) bricht ab, ohne eine neue Frage zu stellen
