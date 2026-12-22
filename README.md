@@ -90,7 +90,8 @@ Prüfen, ob es klappt: In PowerShell `claude --version` eingeben, das sollte ein
 - **„Hey Jarvis“** bzw. **„Jarvis“** sagen → kurzer Piepton → Frage stellen. Während er antwortet, hört er nicht zu, damit er sich nicht selbst hört.
 - Schalter **„Lauschen“** unten rechts schaltet das Aktivierungswort an und aus.
 - **Humor-Regler**: 0 % = rein sachlich, 50 % = trockene Randbemerkungen, 100 % = frech-sarkastischer Butler. Per Sprache: „Jarvis, Humor auf 80 Prozent“ oder „sei mal ernster“.
-- **Stimmen**: Conrad (Deutsch, ruhig, tief) ist Standard. Mit **Ryan** (britisch) antwortet er auf Englisch und klingt am meisten nach Butler.
+- **Stimmen**: **Florian** (Deutsch, sehr natürlich) ist Standard. Ebenfalls sehr natürlich: **Seraphina** (weiblich) sowie die mehrsprachigen **Andrew** und **Brian** (sprechen Deutsch mit leichtem Akzent). Mit **Ryan** (britisch) antwortet er auf Englisch und klingt am meisten nach Butler. Tipp: Stimmhöhe auf +0Hz lassen – verstellte Tonhöhe klingt schnell künstlich.
+- **Text auf dem Wallpaper** erscheint Wort für Wort genau im Takt der Stimme; wird er unterbrochen, bleibt nur das Gesagte stehen.
 
 ## Jarvis im Hintergrund mit HUD-Wallpaper
 
@@ -128,7 +129,7 @@ Die Verbindung zum Wallpaper läuft über `127.0.0.1:8765`, also nur auf deinem 
 - **Programm wird nicht gefunden**: Sag den Namen so, wie er im Startmenü steht. Jarvis sucht dann ähnliche Namen und fragt nach, wenn es mehrere gibt.
 
 - **Aktivierungswort startet nicht**: In der Statuszeile steht der Grund. Meist fehlt `pyaudio` oder `openwakeword`. Klicken auf **Sprechen** funktioniert trotzdem.
-- **Stimme klingt nach Windows-Standard**: Die Neural-Stimmen brauchen Internet. Ohne Internet springt die Windows-Stimme ein.
+- **Stimme klingt nach Windows-Standard**: Die Neural-Stimmen brauchen Internet. Ohne Internet springt die (roboterhafte) Windows-Stimme ein – das zeigt Jarvis dann in der Statuszeile an.
 - **„Limit erreicht“**: Das Tageslimit des Anbieters ist voll. Morgen geht es weiter, oder Anbieter wechseln.
 - **Modell nicht gefunden**: Der Modellname hat sich geändert. Bei Gemini auf ai.google.dev, bei OpenRouter auf openrouter.ai/models den aktuellen Namen nachsehen.
 

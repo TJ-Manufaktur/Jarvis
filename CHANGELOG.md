@@ -1,5 +1,14 @@
 # Änderungen
 
+## 1.0.4
+- Text auf dem Wallpaper erscheint Wort für Wort genau dann, wenn Jarvis es ausspricht (statt vorher und zu schnell)
+- Beim Unterbrechen bleibt auf dem Wallpaper nur stehen, was wirklich gesagt wurde
+- Natürlichere Aussprache: neue Standardstimme Florian, Tonhöhe nicht mehr künstlich verstellt
+- Neue Stimmen: Seraphina, Andrew und Brian (mehrsprachig)
+- Abkürzungen, Einheiten, Uhrzeiten, Listen und Klammern werden flüssig ausgesprochen (z. B. „14 Uhr 30“, „21,5 Grad“)
+- Jarvis formuliert Antworten bewusst wie gesprochene Sprache
+- Hinweis in der Statuszeile, wenn die Windows-Ersatzstimme einspringt
+
 ## 1.0.3
 - Selbst-Ausbau: „Hey Jarvis, bau dir … ein“ – Jarvis programmiert sich mit Claude Code (dein Claude-Abo) selbst weiter
 - Vor dem Veröffentlichen: Prüffenster mit allen Code-Änderungen und Ergebnis des Selbsttests, dann Veröffentlichen oder Verwerfen

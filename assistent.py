@@ -28,7 +28,7 @@ import customtkinter as ctk
 from tkinter import filedialog, messagebox
 
 APP_NAME = "Jarvis"
-APP_VERSION = "1.0.3"
+APP_VERSION = "1.0.4"
 
 
 def ressource(name):
@@ -71,8 +71,8 @@ DEFAULT_CONFIG = {
     "name": "Jarvis",
     "anrede": "Sir",
     "humor": 60,                 # 0 = sachlich, 100 = sehr frech
-    "stimme": "de-DE-ConradNeural",
-    "stimmhoehe": "-6Hz",
+    "stimme": "de-DE-FlorianMultilingualNeural",
+    "stimmhoehe": "+0Hz",        # Tonhoehe verstellen klingt schnell kuenstlich - besser bei +0Hz lassen
     "stimmtempo": "+0%",
     "aktivierungswort": True,
     "picovoice_key": "",         # leer = "Hey Jarvis" (openWakeWord), gesetzt = "Jarvis" (Porcupine)
@@ -86,9 +86,12 @@ DEFAULT_CONFIG = {
 }
 
 STIMMEN = {
-    "de-DE-ConradNeural": "Conrad (Deutsch, ruhig, tief)",
+    "de-DE-FlorianMultilingualNeural": "Florian (Deutsch, sehr natuerlich - empfohlen)",
+    "de-DE-SeraphinaMultilingualNeural": "Seraphina (Deutsch, weiblich, sehr natuerlich)",
+    "en-US-AndrewMultilingualNeural": "Andrew (mehrsprachig, locker, spricht auch Deutsch)",
+    "en-US-BrianMultilingualNeural": "Brian (mehrsprachig, ruhig, spricht auch Deutsch)",
+    "de-DE-ConradNeural": "Conrad (Deutsch, tief, etwas foermlicher)",
     "de-DE-KillianNeural": "Killian (Deutsch, klar)",
-    "de-DE-FlorianMultilingualNeural": "Florian (Deutsch, natuerlich)",
     "en-GB-RyanNeural": "Ryan (Britisch, Butler-Ton)",
     "en-GB-ThomasNeural": "Thomas (Britisch, sachlich)",
 }
@@ -117,6 +120,16 @@ def load_config():
     cfg.update(gespeichert)
     if cfg.get("anbieter") == "gemini" and cfg.get("model") == "gemini-3.8-flash":
         cfg["model"] = "gemini-3.5-flash-lite"  # alter Standard war fuer Sprachbefehle zu langsam
+    if not cfg.get("stimme_v2"):
+        # alte Standardstimme (Conrad, kuenstlich tiefer gestellt) einmalig auf die natuerlichere umstellen
+        if cfg.get("stimme") == "de-DE-ConradNeural" and cfg.get("stimmhoehe") == "-6Hz":
+            cfg["stimme"], cfg["stimmhoehe"] = "de-DE-FlorianMultilingualNeural", "+0Hz"
+        cfg["stimme_v2"] = True
+        if gespeichert:
+            try:
+                save_json(CONFIG_PATH, cfg)
+            except Exception:
+                pass
     return cfg
 
 
@@ -632,12 +645,14 @@ class Assistent:
         jetzt = f"{tage[jetzt_dt.weekday()]}, {jetzt_dt:%d.%m.%Y, %H:%M} Uhr"
         erinnerungen = gedaechtnis_laden()
         gedaechtnis = "\n".join(f"- {e['fakt']} (seit {e['datum']})" for e in erinnerungen[-50:]) or "- (noch nichts)"
-        sprache = "britischem Englisch" if cfg.get("stimme", "").startswith("en-") else "Deutsch"
+        sprache = "britischem Englisch" if stimme_ist_englisch(cfg.get("stimme")) else "Deutsch"
         return (
             f"Du bist {cfg.get('name', 'Jarvis')}, der persoenliche KI-Butler auf dem Windows-PC des Nutzers. Jetzt ist {jetzt}.\n"
             f"Sprich den Nutzer mit '{cfg.get('anrede', 'Sir')}' an (nicht in jedem Satz, eher am Anfang oder Ende).\n"
             f"Antworte auf {sprache}, kurz und direkt. Deine Antworten werden meist vorgelesen: "
             "keine Tabellen, keine Aufzaehlungszeichen, kein Markdown, keine Emojis, eher zwei bis vier gesprochene Saetze.\n"
+            "Formuliere so, wie ein Mensch im Gespraech spricht: natuerliche, eher kurze Saetze mit Kommas fuer Sprechpausen, "
+            "keine Abkuerzungen (also 'zum Beispiel' statt 'z. B.'), keine Klammern, Zahlen und Uhrzeiten so, wie man sie sagt.\n"
             + humor_anweisung(int(cfg.get("humor", 60))) + "\n"
             "Nutze die Werkzeuge, wenn sie helfen. Schreibe Dateien nur auf ausdruecklichen Wunsch. "
             "Speichere mit 'merken' nur Dinge, die der Nutzer dauerhaft gemerkt haben will oder die klar dauerhaft wichtig sind.\n"
@@ -1010,10 +1025,62 @@ def mikrofon_aufnahme(pause_s=1.4):
         pa.terminate()
 
 
-def fuer_sprache_bereinigen(text):
+def stimme_ist_englisch(stimme):
+    """Britische/englische Stimme = Jarvis antwortet auf Englisch. Mehrsprachige Stimmen sprechen auch Deutsch."""
+    stimme = stimme or ""
+    return stimme.startswith("en-") and "Multilingual" not in stimme
+
+
+_ABKUERZUNGEN = [
+    (r"\bz\.\s?B\.", "zum Beispiel"), (r"\bbzw\.", "beziehungsweise"), (r"\bca\.", "circa"), (r"\busw\.", "und so weiter"),
+    (r"\bd\.\s?h\.", "das heisst"), (r"\bu\.\s?a\.", "unter anderem"), (r"\bggf\.", "gegebenenfalls"), (r"\bevtl\.", "eventuell"),
+    (r"\binkl\.", "inklusive"), (r"\bzzgl\.", "zuzueglich"), (r"\bv\.\s?a\.", "vor allem"), (r"\bNr\.", "Nummer"),
+    (r"\bmind\.", "mindestens"), (r"\bmax\.", "maximal"), (r"\bmin\.", "minimal"), (r"\bStd\.", "Stunden"),
+    (r"\bMio\.", "Millionen"), (r"\bMrd\.", "Milliarden"), (r"\bdt\.", "deutsch"), (r"\bo\.\s?ae\.", "oder aehnliches"),
+    (r"\bo\.\s?ä\.", "oder ähnliches"), (r"\bsog\.", "sogenannte"), (r"\bvgl\.", "vergleiche"),
+]
+_EINHEITEN = [
+    (r"(\d)\s?°\s?C\b", r"\1 Grad"), (r"(\d)\s?°", r"\1 Grad"), (r"(\d)\s?%", r"\1 Prozent"), (r"(\d)\s?€", r"\1 Euro"),
+    (r"€\s?(\d[\d.,]*)", r"\1 Euro"), (r"(\d)\s?km/h\b", r"\1 Kilometer pro Stunde"), (r"(\d)\s?kWh\b", r"\1 Kilowattstunden"),
+    (r"(\d)\s?kW\b", r"\1 Kilowatt"), (r"(\d)\s?km\b", r"\1 Kilometer"), (r"(\d)\s?cm\b", r"\1 Zentimeter"),
+    (r"(\d)\s?mm\b", r"\1 Millimeter"), (r"(\d)\s?kg\b", r"\1 Kilo"), (r"(\d)\s?GB\b", r"\1 Gigabyte"),
+    (r"(\d)\s?MB\b", r"\1 Megabyte"), (r"(\d)\s?h\b", r"\1 Stunden"), (r"(\d)\s?min\b", r"\1 Minuten"),
+]
+
+
+def fuer_sprache_bereinigen(text, englisch=False):
+    """Macht aus einer Chat-Antwort fluessig sprechbaren Text: keine Markdown-Zeichen, Listen werden zu Saetzen,
+    Abkuerzungen, Einheiten und Uhrzeiten werden ausgeschrieben - so stockt die Stimme nicht."""
+    text = text or ""
     text = re.sub(r"```.*?```", " Den Code findest du im Chatfenster. ", text, flags=re.S)
-    text = re.sub(r"https?://\S+", " (Link im Chat) ", text)
-    text = re.sub(r"[*_#`>|]", "", text)
+    text = re.sub(r"\[([^\]]+)\]\(https?://[^)]+\)", r"\1", text)          # Markdown-Links -> nur der Text
+    text = re.sub(r"https?://\S+", " (Link im Chat) " if not englisch else " (link in the chat) ", text)
+    text = re.sub(r"[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F]", "", text)  # Emojis
+    # Listen und Absaetze: jede Zeile wird ein eigener Satz (sonst rattert die Stimme alles ohne Pause herunter)
+    zeilen = []
+    for zeile in text.splitlines():
+        zeile = re.sub(r"^\s*(?:[-*•–]|\d+[.)])\s+", "", zeile).strip()
+        zeile = re.sub(r"^#+\s*", "", zeile)
+        if zeile:
+            zeilen.append(zeile if re.search(r"[.!?:;,]$", zeile) else zeile + ".")
+    text = " ".join(zeilen)
+    text = re.sub(r"[*_#`>|~]", "", text)
+    if not englisch:
+        for muster, ersatz in _ABKUERZUNGEN:
+            text = re.sub(muster, ersatz, text)
+        for muster, ersatz in _EINHEITEN:
+            text = re.sub(muster, ersatz, text)
+        # Uhrzeiten: 14:30 -> 14 Uhr 30, 9:00 -> 9 Uhr ("14:30 Uhr" ohne doppeltes "Uhr")
+        text = re.sub(r"\b([01]?\d|2[0-3]):([0-5]\d)(\s?Uhr)?\b",
+                      lambda m: f"{int(m.group(1))} Uhr" + ("" if m.group(2) == "00" else f" {int(m.group(2))}"), text)
+        text = text.replace(" & ", " und ").replace("->", " zu ").replace("=>", " zu ")
+    # Klammern als kurze Einschuebe sprechen (Kommas = natuerliche Pausen)
+    text = re.sub(r"\s*\(([^()]{1,120})\)", r", \1,", text)
+    text = re.sub(r",\s*([.!?])", r"\1", text)
+    text = re.sub(r"\s+([,.!?;:])", r"\1", text)
+    text = re.sub(r"([,;:])(?=[^\W\d_])", r"\1 ", text)   # Leerzeichen nach Satzzeichen, aber nicht in 21,5 oder 14:30
+    text = re.sub(r"\.{2,}", "...", text)
+    text = re.sub(r"\.\s*\.", ".", text)
     return re.sub(r"\s+", " ", text).strip()
 
 
@@ -1070,8 +1137,9 @@ def lokaler_befehl(text):
     return None
 
 
-def mp3_abspielen(pfad):
-    """Spielt eine MP3 unter Windows ohne Zusatzpakete ab (winmm/MCI) - abbrechbar ueber SPRACH_STOPP."""
+def mp3_abspielen(pfad, beim_start=None):
+    """Spielt eine MP3 unter Windows ohne Zusatzpakete ab (winmm/MCI) - abbrechbar ueber SPRACH_STOPP.
+    beim_start(laenge_ms) wird genau in dem Moment aufgerufen, in dem der Ton losgeht (fuer das HUD)."""
     import ctypes
 
     mci = ctypes.windll.winmm.mciSendStringW
@@ -1092,6 +1160,11 @@ def mp3_abspielen(pfad):
             laenge = 0
         mci(f"play {alias}", None, 0, None)
         start = time.time()
+        if beim_start:
+            try:
+                beim_start(laenge)
+            except Exception:
+                pass
         while not SPRACH_STOPP.is_set():
             time.sleep(0.04)
             modus = abfragen(f"status {alias} mode")
@@ -1110,27 +1183,107 @@ def mp3_abspielen(pfad):
         mci(f"close {alias}", None, 0, None)
 
 
-def vorlesen(text, cfg):
-    text = fuer_sprache_bereinigen(text)
+def _marken_zuordnen(text, roh):
+    """edge-tts-Wortgrenzen (offset/duration in 100-ns-Schritten) -> [start_ms, dauer_ms, zeichen_von, zeichen_bis]."""
+    marken, pos = [], 0
+    for offset, dauer, wort in roh:
+        wort = (wort or "").strip()
+        if not wort:
+            continue
+        i = text.find(wort, pos)
+        if i < 0 or i - pos > 40:      # Wort anders geschrieben (z. B. Zahl) -> einfach weiterzaehlen
+            i = min(pos + (1 if pos else 0), len(text))
+        ende = min(len(text), i + len(wort))
+        marken.append([round(offset / 10000), max(1, round(dauer / 10000)), i, ende])
+        pos = ende
+    return marken
+
+
+def _gesprochen_bis(text, marken, ms, dauer_ms):
+    """Wie viele Zeichen nach ms Millisekunden gesprochen sind (gleiche Rechnung wie im Wallpaper)."""
+    if marken:
+        n = 0
+        for start, dauer, von, bis in marken:
+            if ms < start:
+                break
+            n = bis if ms >= start + dauer else von + int((bis - von) * (ms - start) / dauer + 0.999)
+        if ms >= marken[-1][0] + marken[-1][1]:
+            n = len(text)
+        return n
+    if dauer_ms:
+        return min(len(text), int(len(text) * ms / dauer_ms))
+    return min(len(text), int(ms / 62))
+
+
+ERSATZSTIMME_HINWEIS = None   # wird von der App gesetzt, um zu melden, dass die roboterhafte Ersatzstimme laeuft
+
+
+def vorlesen(text, cfg, hud=False):
+    """Liest vor. Mit hud=True erscheint der Text auf dem Wallpaper Wort fuer Wort genau im Takt der Stimme."""
+    text = fuer_sprache_bereinigen(text, englisch=stimme_ist_englisch(cfg.get("stimme")))
     if not text:
         return
+    zustand = {"start": None, "dauer": 0}
+    marken = []
+
+    def ton_startet(laenge_ms):
+        zustand["start"], zustand["dauer"] = time.time(), laenge_ms
+        if hud:
+            hud_setzen(zustand="spricht", antwort=text, marken=marken, sprech_dauer=laenge_ms,
+                       sprech_start=zustand["start"], tempo_ms=62)
+
+    def ton_endet():
+        if not hud:
+            return
+        if SPRACH_STOPP.is_set() and zustand["start"]:
+            # unterbrochen: nur das stehen lassen, was wirklich gesagt wurde
+            ms = (time.time() - zustand["start"]) * 1000
+            bis = _gesprochen_bis(text, marken, ms, zustand["dauer"])
+            hud_setzen(antwort=text[:bis].rstrip() + (" ..." if bis < len(text) else ""), marken=[], sprech_start=None)
+        else:
+            hud_setzen(antwort=text, marken=[], sprech_start=None)
+
     try:
         import edge_tts
 
         pfad = os.path.join(tempfile.gettempdir(), f"ki_assistent_{int(time.time() * 1000)}.mp3")
-        kommunikation = edge_tts.Communicate(
-            text, cfg.get("stimme", "de-DE-ConradNeural"),
-            rate=cfg.get("stimmtempo", "+0%"), pitch=cfg.get("stimmhoehe", "-6Hz"),
-        )
-        asyncio.run(kommunikation.save(pfad))
-        if not SPRACH_STOPP.is_set():
-            mp3_abspielen(pfad)
+        optionen = dict(rate=cfg.get("stimmtempo", "+0%"), pitch=cfg.get("stimmhoehe", "-6Hz"))
+        try:
+            kommunikation = edge_tts.Communicate(text, cfg.get("stimme", "de-DE-ConradNeural"), boundary="WordBoundary", **optionen)
+        except TypeError:   # aeltere edge-tts-Versionen liefern Wortgrenzen ohnehin
+            kommunikation = edge_tts.Communicate(text, cfg.get("stimme", "de-DE-ConradNeural"), **optionen)
+        roh = []
+
+        async def holen():
+            with open(pfad, "wb") as datei:
+                async for teil in kommunikation.stream():
+                    if teil["type"] == "audio":
+                        datei.write(teil["data"])
+                    elif teil["type"] == "WordBoundary":
+                        roh.append((teil.get("offset", 0), teil.get("duration", 0), teil.get("text", "")))
+
+        asyncio.run(holen())
+        marken.extend(_marken_zuordnen(text, roh))
+        try:
+            if not SPRACH_STOPP.is_set():
+                mp3_abspielen(pfad, beim_start=ton_startet)
+        finally:
+            ton_endet()
         try:
             os.remove(pfad)
         except OSError:
             pass
-    except Exception:
-        # Ersatz ohne Internet: Windows-Stimme
+    except Exception as fehler:
+        if zustand["start"]:
+            return   # Ton lief schon - kein zweites Mal mit der Ersatzstimme
+        print(f"Online-Stimme nicht verfuegbar, nutze Windows-Ersatzstimme: {fehler}")
+        traceback.print_exc()
+        if ERSATZSTIMME_HINWEIS:
+            try:
+                ERSATZSTIMME_HINWEIS(f"Online-Stimme nicht erreichbar ({type(fehler).__name__}) - Windows-Ersatzstimme")
+            except Exception:
+                pass
+        # Ersatz ohne Internet: Windows-Stimme, Text satzweise im Sprechtempo
         import pyttsx3
 
         engine = pyttsx3.init()
@@ -1139,14 +1292,16 @@ def vorlesen(text, cfg):
             if "de" in (stimme.id or "").lower() or "german" in (stimme.name or "").lower():
                 engine.setProperty("voice", stimme.id)
                 break
-        # satzweise, damit ein Stopp schnell greift
+        bisher = ""
         for satz in re.split(r"(?<=[.!?])\s+", text):
             if SPRACH_STOPP.is_set():
                 break
+            bisher = (bisher + " " + satz).strip()
+            if hud:
+                hud_setzen(zustand="spricht", antwort=bisher, marken=[], sprech_start=None, tempo_ms=62)
             engine.say(satz)
             engine.runAndWait()
         engine.stop()
-
 
 def signalton():
     try:
@@ -1250,7 +1405,8 @@ class Aktivierungswort(threading.Thread):
 
 # ---------------------------------------------------------------- Status fuer das HUD-Wallpaper
 
-HUD_STATUS = {"zustand": "bereit", "name": "Jarvis", "frage": "", "antwort": "", "humor": 60, "modell": ""}
+HUD_STATUS = {"zustand": "bereit", "name": "Jarvis", "frage": "", "antwort": "", "humor": 60, "modell": "",
+              "marken": [], "sprech_start": None, "sprech_dauer": 0, "tempo_ms": 18}
 HUD_LOCK = threading.Lock()
 
 
@@ -1262,6 +1418,9 @@ def hud_setzen(**werte):
 def hud_status_json():
     with HUD_LOCK:
         daten = dict(HUD_STATUS)
+    # Fortschritt der Sprachausgabe als "vergangene Millisekunden" - so braucht das Wallpaper keine gleiche Uhr
+    start = daten.pop("sprech_start", None)
+    daten["sprech_ms"] = int((time.time() - start) * 1000) if start else None
     cfg = load_config()
     daten["name"] = cfg.get("name", "Jarvis")
     daten["humor"] = int(cfg.get("humor", 60))
@@ -1351,6 +1510,8 @@ class App(ctk.CTk):
         self.lauscher = None
         self.unterbrochen = False
         self.ausbau_laeuft = False
+        global ERSATZSTIMME_HINWEIS
+        ERSATZSTIMME_HINWEIS = self.status
         self.nach_antwort = None   # z. B. Neustart oder Update, ausgefuehrt nachdem die Antwort gesprochen wurde
         self.bind("<Escape>", lambda e: self.stoppen())
 
@@ -1559,7 +1720,7 @@ class App(ctk.CTk):
     def _ansage(self, text):
         """Kurze Ansage, ohne eine laufende Antwort zu stoeren."""
         if load_config().get("sprachausgabe") and not self.beschaeftigt:
-            threading.Thread(target=vorlesen, args=(text, load_config()), daemon=True).start()
+            threading.Thread(target=vorlesen, args=(text, load_config()), kwargs={"hud": True}, daemon=True).start()
 
     def _ausbau_arbeiten(self, auftrag):
         import selbstausbau
@@ -1760,7 +1921,7 @@ class App(ctk.CTk):
             return
         hud_setzen(zustand="denkt")
         self.status("Verstehe ...")
-        sprache = "en-GB" if load_config().get("stimme", "").startswith("en-") else "de-DE"
+        sprache = "en-GB" if stimme_ist_englisch(load_config().get("stimme")) else "de-DE"
         try:
             text = sprache_erkennen(audio, sprache)
         except Exception as e:
@@ -1819,10 +1980,12 @@ class App(ctk.CTk):
             antwort = f"Fehler: {e}"
         name = cfg.get("name", "Jarvis")
         self.im_ui(lambda: self.schreiben(name, antwort))
-        hud_setzen(antwort=fuer_sprache_bereinigen(antwort)[:600])
         self.unterbrochen = False
-        if cfg.get("sprachausgabe") and not antwort.startswith("Fehler"):
-            hud_setzen(zustand="spricht")
+        wird_gesprochen = bool(cfg.get("sprachausgabe") and not antwort.startswith("Fehler"))
+        if not wird_gesprochen:
+            hud_setzen(antwort=fuer_sprache_bereinigen(antwort, englisch=stimme_ist_englisch(cfg.get("stimme"))), tempo_ms=18)
+        if wird_gesprochen:
+            # Text erscheint auf dem Wallpaper erst, wenn der Ton startet - Wort fuer Wort im Takt der Stimme
             SPRACH_STOPP.clear()
             kann_unterbrechen = bool(self.lauscher and cfg.get("aktivierungswort", True) and cfg.get("unterbrechen", True))
             if kann_unterbrechen:
@@ -1832,7 +1995,7 @@ class App(ctk.CTk):
             else:
                 self.status("Spreche ... (Esc unterbricht)")
             try:
-                vorlesen(antwort, load_config())
+                vorlesen(antwort, load_config(), hud=True)
             except Exception as e:
                 self.status(f"Sprachausgabe nicht moeglich: {e}")
             finally:
@@ -1989,7 +2152,7 @@ class EinstellungsFenster(ctk.CTkToplevel):
         aktuell = STIMMEN.get(cfg.get("stimme"), list(STIMMEN.values())[0])
         self.stimme_var = ctk.StringVar(value=aktuell)
         ctk.CTkOptionMenu(rahmen, values=list(STIMMEN.values()), variable=self.stimme_var).pack(fill="x", padx=8)
-        ctk.CTkLabel(rahmen, text="Britische Stimmen antworten auf Englisch.", anchor="w",
+        ctk.CTkLabel(rahmen, text="Britische Stimmen (Ryan, Thomas) antworten auf Englisch, die mehrsprachigen sprechen Deutsch. Mit \"Stimme testen\" vergleichen.", anchor="w",
                      text_color="gray").pack(fill="x", padx=8)
         feld("sprechpause", "Sprechpause in Sekunden, bis die Aufnahme endet (Standard 1.4, bei Abbruechen 2.0)")
         feld("stimmhoehe", "Stimmhoehe (z. B. -6Hz = etwas tiefer, +0Hz = normal)")
@@ -2044,7 +2207,7 @@ class EinstellungsFenster(ctk.CTkToplevel):
         for k, e in self.felder.items():
             cfg[k] = e.get().strip()
         cfg["anbieter"] = self.anbieter_namen.get(self.anbieter_var.get(), "gemini")
-        cfg["stimme"] = self.stimmen_namen.get(self.stimme_var.get(), "de-DE-ConradNeural")
+        cfg["stimme"] = self.stimmen_namen.get(self.stimme_var.get(), "de-DE-FlorianMultilingualNeural")
         cfg["sprachausgabe"] = bool(self.vorlesen_var.get())
         cfg["unterbrechen"] = bool(self.unterbrechen_var.get())
         cfg["im_hintergrund_starten"] = bool(self.hintergrund_var.get())
@@ -2058,7 +2221,7 @@ class EinstellungsFenster(ctk.CTkToplevel):
     def stimme_testen(self):
         cfg = self.werte()
         text = ("Good evening, Sir. All systems are running, and I took the liberty of not ordering more coffee."
-                if cfg["stimme"].startswith("en-") else
+                if stimme_ist_englisch(cfg["stimme"]) else
                 f"Guten Abend, {cfg.get('anrede', 'Sir')}. Alle Systeme laufen. Ich habe mir erlaubt, keinen weiteren Kaffee zu bestellen.")
         threading.Thread(target=vorlesen, args=(text, cfg), daemon=True).start()
 
@@ -2165,6 +2328,31 @@ def selbsttest():
         assert any(t["function"]["name"] == "jarvis_erweitern" for t in TOOLS)
 
     pruefe("Selbst-Ausbau (Logik)", ausbau_test)
+
+    def sync_test():
+        text = "Angenehme 21,5 Grad, Sir. Die Heizung laeuft."
+        roh = [(1000000, 4000000, "Angenehme"), (5500000, 3000000, "21,5"), (9000000, 2000000, "Grad"),
+               (11500000, 1500000, "Sir"), (14000000, 1000000, "Die"), (15500000, 3000000, "Heizung"), (19000000, 2000000, "laeuft")]
+        m = _marken_zuordnen(text, roh)
+        assert m[0] == [100, 400, 0, 9] and text[m[1][2]:m[1][3]] == "21,5" and text[m[-1][2]:m[-1][3]] == "laeuft"
+        assert _gesprochen_bis(text, m, 0, 0) == 0 and _gesprochen_bis(text, m, 10**6, 0) == len(text)
+        hud_setzen(antwort=text, marken=m, sprech_start=time.time() - 0.5)
+        d = json.loads(hud_status_json())
+        assert 400 <= d["sprech_ms"] <= 2000 and d["marken"] == m
+        hud_setzen(antwort="", marken=[], sprech_start=None)
+        assert json.loads(hud_status_json())["sprech_ms"] is None
+
+    pruefe("Text und Stimme synchron (Wallpaper)", sync_test)
+
+    def sprech_test():
+        t = fuer_sprache_bereinigen("Es sind z. B. 21,5 °C und 40 % Luftfeuchte (Wohnzimmer). Termin um 14:30 Uhr, ca. 3 km/h.\n- Punkt eins\n- Punkt zwei")
+        for soll in ("zum Beispiel", "21,5 Grad", "40 Prozent", "14 Uhr 30", "circa", "Kilometer pro Stunde", "Punkt eins. Punkt zwei"):
+            assert soll in t, (soll, t)
+        assert "(" not in t and "Uhr Uhr" not in t
+        assert "14:30" in fuer_sprache_bereinigen("Meeting at 14:30, e.g. today", englisch=True)
+        assert "Florian" in STIMMEN[DEFAULT_CONFIG["stimme"]]
+
+    pruefe("Natuerliche Aussprache (Textaufbereitung)", sprech_test)
 
     def wakeword_modell():
         from openwakeword.model import Model

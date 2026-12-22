@@ -78,14 +78,44 @@ window.addEventListener("resize", groesseAnpassen);
 
 // ---------------------------------------------------------------- Zustand
 let status = { online: false, zustand: "offline", name: "JARVIS", frage: "", antwort: "", humor: 0, cpu: null, ram: null, modell: "" };
-let letzteAntwort = "", tippStart = 0;
+let letzteAntwort = "", tippStart = 0, gezeigt = 0;
+let sprechBasis = null, sprechLetzte = 0;   // performance.now()-Zeitpunkt, an dem der Ton gestartet ist
+
+// Wie viele Zeichen nach t Millisekunden gesprochen sind (gleiche Rechnung wie _gesprochen_bis in assistent.py)
+function gesprochenBis(t, text) {
+  const m = status.marken || [];
+  if (m.length) {
+    let n = 0;
+    for (const [start, dauer, von, bis] of m) {
+      if (t < start) break;
+      n = t >= start + dauer ? bis : von + Math.ceil((bis - von) * (t - start) / dauer);
+    }
+    const l = m[m.length - 1];
+    return t >= l[0] + l[1] ? text.length : n;
+  }
+  if (status.sprech_dauer) return Math.floor(text.length * t / status.sprech_dauer);
+  return Math.floor(t / 62);
+}
 
 async function abfragen() {
   if (demo) return;
   try {
+    const gesendet = performance.now();
     const r = await fetch(`http://127.0.0.1:${einstellungen.port}/status`, { cache: "no-store" });
     const d = await r.json();
+    const empfangen = performance.now();
     status = Object.assign({ online: true }, d);
+    if (typeof d.sprech_ms === "number") {
+      // Der Server hat sprech_ms irgendwann zwischen "gesendet" und "empfangen" ausgerechnet.
+      // Der Tonstart liegt also zwischen (gesendet - sprech_ms) und (empfangen - sprech_ms).
+      // Die spaeteste Untergrenze ist die genaueste Schaetzung - auch wenn eine Antwort mal verspaetet verarbeitet wird.
+      const unten = gesendet - d.sprech_ms, oben = empfangen - d.sprech_ms;
+      if (sprechBasis === null || d.sprech_ms < sprechLetzte) sprechBasis = unten;   // neue Ansage
+      else sprechBasis = Math.min(Math.max(sprechBasis, unten), oben);
+      sprechLetzte = d.sprech_ms;
+    } else {
+      sprechBasis = null; sprechLetzte = 0;
+    }
   } catch (e) {
     status.online = false; status.zustand = "offline";
   }
@@ -103,7 +133,7 @@ if (demo) {
   let i = 0;
   const weiter = () => {
     const [z, f, a] = ablauf[i % ablauf.length];
-    status = { online: true, zustand: z, name: "JARVIS", frage: f, antwort: a, humor: 60,
+    status = { online: true, zustand: z, name: "JARVIS", frage: f, antwort: a, humor: 60, tempo_ms: 62,
                cpu: 12 + Math.random() * 20, ram: 48 + Math.random() * 6, modell: "gemini-3.5-flash-lite" };
     i++;
   };
@@ -293,12 +323,19 @@ function zeichnen(jetzt) {
   ctx.fillText(`HUMOR ${status.humor ?? "--"}%`, px + pb - 14, py + 196); ctx.textAlign = "left";
 
   // Protokoll unter dem Kern
-  if (status.antwort !== letzteAntwort) { letzteAntwort = status.antwort; tippStart = jetzt; }
+  const voll = status.antwort || "";
+  const tippTempo = status.tempo_ms || 18;
+  if (voll !== letzteAntwort) {
+    // Text wurde nur verlaengert (Ersatzstimme satzweise) -> dort weitertippen statt von vorn
+    const schon = letzteAntwort && voll.startsWith(letzteAntwort) ? Math.min(gezeigt, letzteAntwort.length) : 0;
+    letzteAntwort = voll; tippStart = jetzt - schon * tippTempo;
+  }
   const tb = Math.min(720, B * 0.42), tx = cx - tb / 2, ty = cy + S * 1.62;
   if (z !== "offline" && (status.frage || status.antwort)) {
     ctx.font = "14px 'Segoe UI', sans-serif";
-    const zeichen = Math.floor((jetzt - tippStart) / 18);
-    const antwort = (status.antwort || "").slice(0, zeichen);
+    const zeichen = sprechBasis !== null ? gesprochenBis(jetzt - sprechBasis, voll) : Math.floor((jetzt - tippStart) / tippTempo);
+    gezeigt = Math.min(voll.length, Math.max(0, zeichen));
+    const antwort = voll.slice(0, gezeigt);
     const zFrage = status.frage ? zeilenUmbruch("\u203A " + status.frage, tb - 28).slice(-2) : [];
     const zAntwort = antwort ? zeilenUmbruch(antwort, tb - 28).slice(-4) : [];
     const hoehe = 30 + (zFrage.length + zAntwort.length) * 20 + (zFrage.length && zAntwort.length ? 6 : 0);
