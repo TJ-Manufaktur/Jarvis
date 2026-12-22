@@ -28,7 +28,7 @@ import customtkinter as ctk
 from tkinter import filedialog, messagebox
 
 APP_NAME = "Jarvis"
-APP_VERSION = "1.1.1"
+APP_VERSION = "1.2.0"
 
 
 def ressource(name):
@@ -201,13 +201,78 @@ def spotify_laden(pfad=None):
 
 
 def spotify_fehlt(pfad=None):
-    """None, wenn Client-ID und Secret gesetzt sind, sonst eine Meldung fuer den Nutzer."""
-    daten = spotify_laden(pfad)
-    namen = [name for k, name in (("client_id", "Client-ID"), ("client_secret", "Client-Secret")) if not daten[k]]
-    if not namen:
+    """None, wenn die Client-ID gesetzt ist, sonst eine Meldung fuer den Nutzer.
+    (Das Client-Secret wird fuer die Anmeldung per PKCE nicht gebraucht.)"""
+    if spotify_laden(pfad)["client_id"]:
         return None
-    return (f"Fuer Spotify fehlt noch: {' und '.join(namen)}. "
-            "Bitte in den Einstellungen unter Spotify-Zugang eintragen.")
+    return "Fuer Spotify fehlt noch die Client-ID. Bitte in den Einstellungen unter Spotify eintragen."
+
+
+_SPOTIFY = {"client": None, "id": None}
+
+
+def spotify_client():
+    """Gemeinsamer Spotify-Zugang (oder None, wenn keine Client-ID eingetragen ist)."""
+    import spotify
+
+    client_id = spotify_laden()["client_id"]
+    if not client_id:
+        return None
+    if _SPOTIFY["client"] is None or _SPOTIFY["id"] != client_id:
+        _SPOTIFY["client"] = spotify.Spotify(client_id, daten_ordner() / "spotify_token.json")
+        _SPOTIFY["id"] = client_id
+    return _SPOTIFY["client"]
+
+
+def spotify_verbunden():
+    try:
+        c = spotify_client()
+        return bool(c and c.verbunden)
+    except Exception:
+        return False
+
+
+# Musik leiser drehen, waehrend Jarvis zuhoert oder spricht (wie bei Alexa). Braucht pycaw (optional).
+_DUCKING = {}
+_DUCK_PROGRAMME = ("spotify.exe",)
+
+
+def musik_ducken(faktor=0.2):
+    try:
+        import comtypes
+        from pycaw.pycaw import AudioUtilities
+
+        try:
+            comtypes.CoInitialize()
+        except OSError:
+            pass
+        for sitzung in AudioUtilities.GetAllSessions():
+            if sitzung.Process and sitzung.Process.name().lower() in _DUCK_PROGRAMME:
+                lautstaerke = sitzung.SimpleAudioVolume
+                if sitzung.ProcessId not in _DUCKING:
+                    _DUCKING[sitzung.ProcessId] = lautstaerke.GetMasterVolume()
+                    lautstaerke.SetMasterVolume(_DUCKING[sitzung.ProcessId] * faktor, None)
+    except Exception:
+        pass
+
+
+def musik_zurueck():
+    if not _DUCKING:
+        return
+    try:
+        import comtypes
+        from pycaw.pycaw import AudioUtilities
+
+        try:
+            comtypes.CoInitialize()
+        except OSError:
+            pass
+        for sitzung in AudioUtilities.GetAllSessions():
+            if sitzung.ProcessId in _DUCKING:
+                sitzung.SimpleAudioVolume.SetMasterVolume(_DUCKING[sitzung.ProcessId], None)
+    except Exception:
+        pass
+    _DUCKING.clear()
 
 
 # ---------------------------------------------------------------- Werkzeuge
@@ -667,6 +732,26 @@ TOOLS = [
         "description": "Stellt deinen eigenen Humor ein, 0 bis 100 Prozent. Nutzen, wenn der Nutzer z. B. sagt 'Humor auf 80 Prozent' oder 'sei ernster'.",
         "parameters": {"type": "object", "properties": {"prozent": {"type": "integer", "minimum": 0, "maximum": 100}}, "required": ["prozent"]}}},
     {"type": "function", "function": {
+        "name": "spotify_abspielen",
+        "description": "Spielt Musik auf Spotify ab (startet die Spotify-App bei Bedarf). Nutzen bei 'Spiel ...', 'Mach Musik von ... an', "
+                       "'Ich will ... hoeren'. art: titel (ein Song), kuenstler, album, playlist (oeffentliche), eigene_playlist "
+                       "(Playlist des Nutzers), lieblingssongs (gespeicherte Songs), auto (unklar). Bei Songs den Kuenstler mit "
+                       "' von ' anhaengen, z. B. 'Highway to Hell von AC/DC'.",
+        "parameters": {"type": "object", "properties": {
+            "suche": {"type": "string"},
+            "art": {"type": "string", "enum": ["auto", "titel", "kuenstler", "album", "playlist", "eigene_playlist", "lieblingssongs"]},
+            "zufall": {"type": "boolean", "description": "Zufallswiedergabe an (true) oder aus (false); weglassen = unveraendert"}},
+            "required": ["suche"]}}},
+    {"type": "function", "function": {
+        "name": "spotify_steuern",
+        "description": "Steuert Spotify: pause, weiter, naechster, vorheriger, lauter, leiser, lautstaerke (wert 0-100), "
+                       "status (was laeuft gerade), zufall_an, zufall_aus, wiederholen_an, wiederholen_aus.",
+        "parameters": {"type": "object", "properties": {
+            "aktion": {"type": "string", "enum": ["pause", "weiter", "naechster", "vorheriger", "lauter", "leiser", "lautstaerke",
+                                                  "status", "zufall_an", "zufall_aus", "wiederholen_an", "wiederholen_aus"]},
+            "wert": {"type": "integer", "minimum": 0, "maximum": 100}},
+            "required": ["aktion"]}}},
+    {"type": "function", "function": {
         "name": "persoenlichkeit_einstellen",
         "description": "Aendert deinen Charakter bzw. deine Regler, wenn der Nutzer es sagt, z. B. 'Ehrlichkeit auf 90 Prozent', "
                        "'sei gespraechiger', 'sei wie TARS', 'werd wieder normal'. Nur die genannten Werte angeben.",
@@ -784,6 +869,10 @@ class Assistent:
             return fenster_steuern(args.get("aktion", ""), args.get("titel", ""))
         if name == "merken":
             return merken(args.get("fakt", ""), args.get("kategorie") or "Sonstiges")
+        if name in ("spotify_abspielen", "spotify_steuern"):
+            return self.ui.spotify_ausfuehren(
+                "spielen" if name == "spotify_abspielen" else args.get("aktion", ""),
+                (args.get("suche", ""), args.get("art") or "auto", args.get("zufall")) if name == "spotify_abspielen" else args.get("wert"))
         if name == "persoenlichkeit_einstellen":
             import persoenlichkeit
 
@@ -2102,6 +2191,7 @@ class App(ctk.CTk):
 
     def lauscher_fortsetzen(self):
         hud_setzen(zustand="bereit")
+        musik_zurueck()
         if self.lauscher and self.lausch_var.get():
             self.lauscher.aktiv.set()
             self.status(f"Bereit. Sag '{self.lauscher.bezeichnung}'.")
@@ -2120,8 +2210,27 @@ class App(ctk.CTk):
         """Bricht die laufende Sprachausgabe sofort ab (Knopf, Esc, Tray)."""
         SPRACH_STOPP.set()
 
+    def spotify_ausfuehren(self, aktion, wert=None):
+        """Fuehrt einen Spotify-Befehl aus (aus Werkzeug oder lokalem Befehl). Gibt einen Satz fuer die Antwort zurueck."""
+        import spotify
+
+        client = spotify_client()
+        if not client:
+            return "Spotify ist noch nicht eingerichtet. In den Einstellungen unter Spotify die Client-ID eintragen und verbinden."
+        try:
+            if aktion == "spielen":
+                suche, art, zufall = wert
+                self.status(f"Spotify: suche {suche or 'deine Lieblingssongs'} ...")
+                return client.spielen(suche, art or "auto", zufall)
+            return client.steuern(aktion, wert)
+        except spotify.SpotifyFehler as e:
+            return str(e)
+        except requests.exceptions.RequestException:
+            return "Spotify ist gerade nicht erreichbar. Besteht eine Internetverbindung?"
+
     def aktivierungswort_erkannt(self):
         # laeuft im Lausch-Thread; die Aufnahme laeuft direkt im selben Mikrofon-Strom weiter
+        musik_ducken()   # Musik leiser, damit Jarvis dich versteht
         if self.lauscher and self.lauscher.sprechend.is_set():
             # Unterbrechen wie bei Alexa: sofort still sein und zuhoeren
             self.unterbrochen = True
@@ -2146,7 +2255,12 @@ class App(ctk.CTk):
             self.status(f"Nicht verstanden ({type(e).__name__})")
             self.im_ui(self.lauscher_fortsetzen)
             return
-        if ist_stoppbefehl(text):
+        musik_befehl = False
+        if spotify_verbunden():
+            import spotify
+
+            musik_befehl = spotify.lokaler_befehl(text) is not None   # "Pause" meint dann die Musik
+        if ist_stoppbefehl(text) and not musik_befehl:
             self.status("Verstanden - ich bin still.")
             self.im_ui(self.lauscher_fortsetzen)
             return
@@ -2183,9 +2297,22 @@ class App(ctk.CTk):
         cfg = load_config()
         start = time.time()
         self.nach_antwort = None
+        stumm = False
         try:
             befehl = None if (bild or anhang) else lokaler_befehl(text)
-            if befehl in ("update", "pruefen"):
+            musik = None
+            if not befehl and not (bild or anhang) and spotify_verbunden():
+                import spotify
+
+                musik = spotify.lokaler_befehl(text)
+            if musik:
+                aktion, wert = musik
+                if aktion == "spielen":
+                    wert = (wert[0], wert[1], None)
+                antwort = self.spotify_ausfuehren(aktion, wert)
+                # Steuerbefehle wie bei Alexa ohne Ansage; nur "Spiel ..." und "Was laeuft" werden gesagt
+                stumm = aktion not in ("spielen", "status") and not antwort.startswith("Fehler")
+            elif befehl in ("update", "pruefen"):
                 antwort = self.update_per_befehl(nur_pruefen=(befehl == "pruefen"))
             elif befehl == "neustart":
                 self.nach_antwort = self.neustarten
@@ -2201,11 +2328,12 @@ class App(ctk.CTk):
         name = cfg.get("name", "Jarvis")
         self.im_ui(lambda: self.schreiben(name, antwort))
         self.unterbrochen = False
-        wird_gesprochen = bool(cfg.get("sprachausgabe") and not antwort.startswith("Fehler"))
+        wird_gesprochen = bool(cfg.get("sprachausgabe") and not antwort.startswith("Fehler") and not stumm)
         if not wird_gesprochen:
             hud_setzen(antwort=fuer_sprache_bereinigen(antwort, englisch=stimme_ist_englisch(cfg.get("stimme"))), tempo_ms=18)
         if wird_gesprochen:
             # Text erscheint auf dem Wallpaper erst, wenn der Ton startet - Wort fuer Wort im Takt der Stimme
+            musik_ducken()
             SPRACH_STOPP.clear()
             kann_unterbrechen = bool(self.lauscher and cfg.get("aktivierungswort", True) and cfg.get("unterbrechen", True))
             if kann_unterbrechen:
@@ -2238,6 +2366,7 @@ class App(ctk.CTk):
     def sprechen(self):
         if self.beschaeftigt:
             return
+        musik_ducken()
         self.lauscher_pausieren()
         hud_setzen(zustand="hoert")
         self.status("Hoere zu ... jetzt sprechen")
@@ -2514,7 +2643,7 @@ class EinstellungsFenster(ctk.CTkToplevel):
         feld("ha_url", "Home-Assistant-Adresse")
         feld("ha_token", "Home-Assistant-Token (Profil > Sicherheit > Langlebige Zugriffstoken)", geheim=True)
 
-        ctk.CTkButton(rahmen, text="Spotify-Zugang eintragen", command=lambda: SpotifyFenster(self)
+        ctk.CTkButton(rahmen, text="Spotify einrichten und verbinden", command=lambda: SpotifyFenster(self)
                       ).pack(anchor="w", padx=8, pady=(14, 4))
 
         knoepfe = ctk.CTkFrame(self, fg_color="transparent")
@@ -2575,40 +2704,140 @@ class EinstellungsFenster(ctk.CTkToplevel):
 
 
 class SpotifyFenster(ctk.CTkToplevel):
-    """Eingabe von Client-ID und Client-Secret, verdeckt und nur lokal gespeichert."""
+    """Spotify einrichten: Client-ID eintragen (verdeckt, nur lokal), verbinden, testen."""
 
     def __init__(self, master):
+        import spotify
+
         super().__init__(master)
-        self.title("Spotify-Zugang")
-        self.geometry("520x330")
+        self.app = master.master          # Einstellungsfenster -> Hauptfenster
+        self.title("Spotify einrichten")
+        self.geometry("620x640")
         self.transient(master)
         self.grab_set()
+        rahmen = ctk.CTkScrollableFrame(self)
+        rahmen.pack(fill="both", expand=True, padx=8, pady=8)
+        anleitung = (
+            "So richtest du Spotify einmalig ein (du brauchst Spotify Premium):\n"
+            "1. developer.spotify.com/dashboard oeffnen, mit deinem Spotify-Konto anmelden, 'Create app'.\n"
+            "2. Bei 'Redirect URIs' genau diese Adresse eintragen (Knopf 'Kopieren'):\n"
+            f"      {spotify.REDIRECT_URI}\n"
+            "3. Bei 'Which API/SDKs' das Haekchen 'Web API' setzen, speichern.\n"
+            "4. Die Client-ID der App hier eintragen und auf 'Mit Spotify verbinden' klicken.\n"
+            "   Im Browser fragt Spotify einmal nach deiner Zustimmung - fertig.")
+        ctk.CTkLabel(rahmen, text=anleitung, anchor="w", justify="left", wraplength=560).pack(fill="x", padx=8, pady=(4, 6))
+        zeile = ctk.CTkFrame(rahmen, fg_color="transparent")
+        zeile.pack(fill="x", padx=8)
+        ctk.CTkButton(zeile, text="Redirect-URI kopieren", width=170,
+                      command=lambda: (self.clipboard_clear(), self.clipboard_append(spotify.REDIRECT_URI))).pack(side="left")
+        ctk.CTkButton(zeile, text="Spotify-Dashboard oeffnen", width=190, fg_color="#0b3a4a", hover_color="#145b73",
+                      command=lambda: __import__("webbrowser").open("https://developer.spotify.com/dashboard")).pack(side="left", padx=8)
+
         daten = spotify_laden()
         self.felder = {}
-        for schluessel, beschriftung in (("client_id", "Client-ID"), ("client_secret", "Client-Secret")):
-            ctk.CTkLabel(self, text=beschriftung, anchor="w").pack(fill="x", padx=16, pady=(12, 0))
-            e = ctk.CTkEntry(self, show="*")
+        for schluessel, beschriftung in (("client_id", "Client-ID"),
+                                         ("client_secret", "Client-Secret (wird nicht benoetigt, kann leer bleiben)")):
+            ctk.CTkLabel(rahmen, text=beschriftung, anchor="w").pack(fill="x", padx=8, pady=(12, 0))
+            e = ctk.CTkEntry(rahmen, show="*")
             e.insert(0, daten[schluessel])
-            e.pack(fill="x", padx=16)
+            e.pack(fill="x", padx=8)
             self.felder[schluessel] = e
-        ctk.CTkLabel(self, text=f"Wird nur auf diesem PC gespeichert:\n{spotify_pfad()}", text_color="gray",
-                     wraplength=480, justify="left", anchor="w").pack(fill="x", padx=16, pady=(12, 0))
-        ctk.CTkLabel(self, text=spotify_fehlt() or "Client-ID und Client-Secret sind eingetragen.",
-                     wraplength=480, justify="left", anchor="w").pack(fill="x", padx=16, pady=(8, 0))
-        ctk.CTkButton(self, text="Speichern", command=self.speichern).pack(anchor="e", padx=16, pady=14)
-        self.protocol("WM_DELETE_WINDOW", self.schliessen)
+        ctk.CTkLabel(rahmen, text=f"Wird nur auf diesem PC gespeichert:\n{spotify_pfad()}", text_color="gray",
+                     wraplength=560, justify="left", anchor="w").pack(fill="x", padx=8, pady=(8, 0))
 
-    def speichern(self):
+        self.zustand = ctk.CTkLabel(rahmen, text="", anchor="w", justify="left", wraplength=560)
+        self.zustand.pack(fill="x", padx=8, pady=(12, 0))
+        knoepfe = ctk.CTkFrame(rahmen, fg_color="transparent")
+        knoepfe.pack(fill="x", padx=8, pady=(10, 0))
+        ctk.CTkButton(knoepfe, text="Mit Spotify verbinden", command=self.verbinden).pack(side="left")
+        ctk.CTkButton(knoepfe, text="Testen", width=90, command=self.testen, fg_color="#0b3a4a",
+                      hover_color="#145b73").pack(side="left", padx=8)
+        ctk.CTkButton(knoepfe, text="Trennen", width=90, command=self.trennen, fg_color="#5a1f1f",
+                      hover_color="#7a2a2a").pack(side="left")
+        ctk.CTkLabel(rahmen, text="Danach z. B.: 'Hey Jarvis, spiel Highway to Hell von AC/DC', 'Spiel meine Playlist "
+                                  "Autofahrt', 'Pause', 'Weiter', 'Naechstes Lied', 'Lauter', 'Was laeuft gerade?'",
+                     text_color="gray", anchor="w", justify="left", wraplength=560).pack(fill="x", padx=8, pady=(14, 0))
+        ctk.CTkButton(self, text="Speichern und schliessen", command=self.speichern).pack(anchor="e", padx=16, pady=10)
+        self.protocol("WM_DELETE_WINDOW", self.schliessen)
+        self.zustand_zeigen()
+
+    def zustand_zeigen(self, text=None):
+        if text is None:
+            if not spotify_laden()["client_id"]:
+                text = "Status: noch keine Client-ID eingetragen."
+            elif spotify_verbunden():
+                text = "Status: verbunden. Jarvis kann Spotify steuern."
+            else:
+                text = "Status: Client-ID eingetragen, aber noch nicht verbunden."
+        self.zustand.configure(text=text)
+
+    def _spaeter_zeigen(self, text):
+        def zeigen():
+            if self.winfo_exists():
+                self.zustand_zeigen(text)
+        self.app.im_ui(zeigen)
+
+    def _werte_sichern(self):
+        geschuetzt = spotify_speichern(self.felder["client_id"].get(), self.felder["client_secret"].get())
+        if not geschuetzt:
+            messagebox.showwarning(APP_NAME, "Gespeichert, aber die Dateirechte konnten nicht eingeschraenkt werden.", parent=self)
+
+    def verbinden(self):
+        import webbrowser
+
         try:
-            geschuetzt = spotify_speichern(self.felder["client_id"].get(), self.felder["client_secret"].get())
+            self._werte_sichern()
         except Exception as e:
             messagebox.showerror(APP_NAME, f"Speichern fehlgeschlagen: {type(e).__name__}", parent=self)
             return
-        if not geschuetzt:
-            messagebox.showwarning(APP_NAME, "Gespeichert, aber die Dateirechte konnten nicht eingeschraenkt werden.",
-                                   parent=self)
-        elif spotify_fehlt():
-            messagebox.showinfo(APP_NAME, spotify_fehlt(), parent=self)
+        client = spotify_client()
+        if not client:
+            self.zustand_zeigen("Bitte zuerst die Client-ID eintragen.")
+            return
+        self.zustand_zeigen("Browser geoeffnet - bitte bei Spotify zustimmen ... (wartet bis zu 3 Minuten)")
+
+        def arbeiten():
+            try:
+                client.verbinden(webbrowser.open)
+                nur_fuer_mich(client.token_pfad)
+                text = "Verbunden! Jarvis kann Spotify jetzt steuern. Probier 'Testen'."
+            except Exception as e:
+                text = f"Verbinden fehlgeschlagen: {e}"
+            self._spaeter_zeigen(text)
+
+        threading.Thread(target=arbeiten, daemon=True).start()
+
+    def testen(self):
+        client = spotify_client()
+        if not client or not client.verbunden:
+            self.zustand_zeigen("Noch nicht verbunden.")
+            return
+        self.zustand_zeigen("Teste ...")
+
+        def arbeiten():
+            try:
+                geraete = client.geraete()
+                namen = ", ".join(f"{g['name']} ({g['type']}{', aktiv' if g.get('is_active') else ''})" for g in geraete)
+                text = ("Verbindung ok. Geraete: " + namen) if geraete else \
+                    "Verbindung ok, aber gerade ist keine Spotify-App offen. Beim ersten 'Spiel ...' startet Jarvis sie selbst."
+            except Exception as e:
+                text = f"Test fehlgeschlagen: {e}"
+            self._spaeter_zeigen(text)
+
+        threading.Thread(target=arbeiten, daemon=True).start()
+
+    def trennen(self):
+        client = spotify_client()
+        if client:
+            client.abmelden()
+        self.zustand_zeigen()
+
+    def speichern(self):
+        try:
+            self._werte_sichern()
+        except Exception as e:
+            messagebox.showerror(APP_NAME, f"Speichern fehlgeschlagen: {type(e).__name__}", parent=self)
+            return
         self.schliessen()
 
     def schliessen(self):
@@ -2704,12 +2933,20 @@ def selbsttest():
             pfad = Path(ordner) / SPOTIFY_DATEI
             spotify_datei_anlegen(pfad)
             assert spotify_laden(pfad) == {"client_id": "", "client_secret": ""}
-            assert "Client-ID und Client-Secret" in spotify_fehlt(pfad)
+            assert "Client-ID" in spotify_fehlt(pfad)
             assert spotify_speichern("test-id", "test-geheim", pfad), "Dateirechte nicht gesetzt"
             assert spotify_fehlt(pfad) is None
             assert "test-geheim" not in datei_lesen(str(pfad))
 
     pruefe("Spotify-Zugangsdaten", spotify_test)
+
+    def spotify_steuerung_test():
+        import spotify_test
+
+        assert spotify_test.pruefen()
+        assert any(t["function"]["name"] == "spotify_abspielen" for t in TOOLS)
+
+    pruefe("Spotify-Steuerung (nachgebauter Spotify-Server)", spotify_steuerung_test)
 
     def ausbau_test():
         import selbstausbau as sa

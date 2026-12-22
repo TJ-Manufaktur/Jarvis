@@ -12,7 +12,7 @@ venv\Scripts\python.exe -m PyInstaller --noconfirm --clean --windowed --name Jar
   --collect-data customtkinter --collect-all openwakeword --collect-all onnxruntime ^
   --collect-all pvporcupine --collect-all edge_tts --collect-all speech_recognition ^
   --hidden-import pyttsx3.drivers --hidden-import pyttsx3.drivers.sapi5 ^
-  --hidden-import pystray._win32 --hidden-import psutil --hidden-import updater --hidden-import selbstausbau --hidden-import persoenlichkeit ^
+  --hidden-import pystray._win32 --hidden-import psutil --hidden-import updater --hidden-import selbstausbau --hidden-import persoenlichkeit --hidden-import spotify --hidden-import spotify_test --collect-all pycaw --hidden-import comtypes.stream ^
   assistent.py
 echo.
 echo Selbsttest:

@@ -22,6 +22,18 @@ Jarvis beendet, aktualisiert und neu gestartet. Einstellungen und Gedächtnis bl
 **Per Befehl:** „Hey Jarvis, update dich“ installiert eine neue Version sofort (ohne Rückfrage) und startet neu.
 „Such nach Updates“ bzw. „Welche Version hast du?“ schaut nur nach. „Starte neu“ startet Jarvis neu.
 
+## Spotify (wie bei Alexa)
+
+„Hey Jarvis, spiel Highway to Hell von AC/DC“, „Spiel meine Playlist Autofahrt“, „Spiel meine Lieblingssongs“,
+„Spiele Musik von Rammstein“, „Pause“, „Weiter“, „Nächstes Lied“, „Lauter“, „Lautstärke auf 30 Prozent“,
+„Was läuft gerade?“. Ist die Spotify-App zu, startet Jarvis sie selbst und prüft nach jedem „Spiel …“, ob die Musik
+wirklich läuft. Während Jarvis zuhört oder spricht, wird die Musik leiser gedreht.
+
+**Einmalig einrichten** (Einstellungen → „Spotify einrichten und verbinden“): Spotify-Developer-Dashboard öffnen,
+App anlegen, als Redirect-URI `http://127.0.0.1:8766/callback` eintragen, „Web API“ anhaken, Client-ID in Jarvis
+eintragen, „Mit Spotify verbinden“. **Spotify Premium ist nötig** – Spotify erlaubt die Steuerung der Wiedergabe über
+die Schnittstelle nur mit Premium.
+
 ## Persönlichkeit und Gedächtnis
 
 **Charakter** wählst du im Hauptfenster: Butler (klassischer Jarvis), Einsatzroboter im TARS-Stil (Deadpan-Humor),

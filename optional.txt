@@ -4,3 +4,4 @@ openwakeword
 pvporcupine
 psutil
 pystray
+pycaw

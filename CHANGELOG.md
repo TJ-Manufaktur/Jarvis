@@ -1,5 +1,13 @@
 # Änderungen
 
+## 1.2.0
+- Spotify-Steuerung wie bei Alexa: „Spiel …“ (Song, Künstler, Album, Playlist, eigene Playlist, Lieblingssongs), Pause, Weiter, Nächstes/Vorheriges Lied, Lauter/Leiser, Lautstärke, Zufall, „Was läuft gerade?“
+- Startet die Spotify-App bei Bedarf selbst und prüft nach jedem „Spiel …“, ob die Musik wirklich läuft (sonst zweiter Versuch)
+- Ein Song läuft im Album weiter, statt nach einem Lied zu verstummen
+- Steuerbefehle funktionieren ohne KI und ohne Ansage (schnell wie Alexa)
+- Musik wird leiser, solange Jarvis zuhört oder spricht
+- Spotify-Fenster mit Schritt-für-Schritt-Anleitung, „Mit Spotify verbinden“ und „Testen“; Anmeldung per PKCE, das Client-Secret wird nicht mehr gebraucht
+
 ## 1.1.1
 - Update-Prüfung funktioniert auch, wenn GitHub das Anfrage-Limit erreicht (Ausweichweg ohne API)
 - Nach dem Selbst-Ausbau fragt Jarvis seltener bei GitHub nach
