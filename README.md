@@ -32,6 +32,11 @@ Jarvis beendet, aktualisiert und neu gestartet. Einstellungen und Gedächtnis bl
 2. **KI-Anbieter** wählen (siehe unten) und ggf. Schlüssel eintragen, mit **„Stimme testen“** die Stimme prüfen, **Speichern**.
 3. „Hey Jarvis“ sagen – oder auf **Sprechen** klicken.
 
+**Unterbrechen wie bei Alexa:** Während Jarvis spricht, einfach erneut „Hey Jarvis“ sagen – er verstummt sofort
+und hört deine neue Frage. „Hey Jarvis, stopp“ (oder „danke“, „sei still“) beendet ihn nur. Alternativ: Knopf
+**Stopp**, Taste **Esc** oder „Stopp“ im Symbol unten rechts. Tipp: Mit Kopfhörern oder etwas leiserer Box klappt
+das Unterbrechen am zuverlässigsten.
+
 Selbsttest: `Jarvis.exe --selftest` (Ergebnis in `%TEMP%\jarvis_selftest.txt`).
 Fehlerprotokoll: `%LOCALAPPDATA%\Jarvis\jarvis_fehler.log`.
 

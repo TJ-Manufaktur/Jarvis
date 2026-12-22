@@ -28,7 +28,7 @@ import customtkinter as ctk
 from tkinter import filedialog, messagebox
 
 APP_NAME = "Jarvis"
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.0.1"
 
 
 def ressource(name):
@@ -80,6 +80,7 @@ DEFAULT_CONFIG = {
     "hud_port": 8765,            # Schnittstelle fuer das Wallpaper (nur lokal erreichbar)
     "im_hintergrund_starten": False,
     "auto_update": True,
+    "unterbrechen": True,        # "Hey Jarvis" stoppt ihn, waehrend er spricht (wie bei Alexa)
 }
 
 STIMMEN = {
@@ -991,15 +992,66 @@ def fuer_sprache_bereinigen(text):
     return re.sub(r"\s+", " ", text).strip()
 
 
+# Wird gesetzt, um die laufende Sprachausgabe sofort abzubrechen (Aktivierungswort, Stopp-Knopf, Esc)
+SPRACH_STOPP = threading.Event()
+
+STOPP_WOERTER = {
+    "stopp", "stop", "halt", "ruhe", "still", "sei still", "sei ruhig", "abbrechen", "abbruch", "genug",
+    "danke", "danke schoen", "danke das reicht", "das reicht", "schon gut", "passt schon", "egal",
+    "vergiss es", "nichts", "nix", "schluss", "aus", "pause", "stopp bitte", "bitte stopp", "okay stopp",
+    "shut up", "thank you", "thanks", "never mind", "nevermind", "cancel", "enough", "quiet",
+}
+
+
+def ist_stoppbefehl(text):
+    """True, wenn der Satz nur 'Stopp', 'Danke', 'Vergiss es' o. ae. ist - dann wird nichts an die KI geschickt."""
+    t = (text or "").lower()
+    for a, b in (("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("ß", "ss")):
+        t = t.replace(a, b)
+    t = re.sub(r"[^a-z ]", " ", t)
+    t = re.sub(r"\b(hey|jarvis|bitte|ok|okay|jetzt|mal|sir)\b", " ", t)
+    t = re.sub(r"\s+", " ", t).strip()
+    return t == "" and bool(text and text.strip()) or t in STOPP_WOERTER
+
+
 def mp3_abspielen(pfad):
-    """Spielt eine MP3 unter Windows ohne Zusatzpakete ab (winmm/MCI)."""
+    """Spielt eine MP3 unter Windows ohne Zusatzpakete ab (winmm/MCI) - abbrechbar ueber SPRACH_STOPP."""
     import ctypes
 
     mci = ctypes.windll.winmm.mciSendStringW
     alias = f"ki{int(time.time() * 1000)}"
+    puffer = ctypes.create_unicode_buffer(64)
+
+    def abfragen(befehl):
+        puffer.value = ""
+        mci(befehl, puffer, 64, None)
+        return puffer.value.strip()
+
     mci(f'open "{pfad}" type mpegvideo alias {alias}', None, 0, None)
-    mci(f"play {alias} wait", None, 0, None)
-    mci(f"close {alias}", None, 0, None)
+    try:
+        mci(f"set {alias} time format milliseconds", None, 0, None)
+        try:
+            laenge = int(abfragen(f"status {alias} length") or 0)
+        except ValueError:
+            laenge = 0
+        mci(f"play {alias}", None, 0, None)
+        start = time.time()
+        while not SPRACH_STOPP.is_set():
+            time.sleep(0.04)
+            modus = abfragen(f"status {alias} mode")
+            try:
+                position = int(abfragen(f"status {alias} position") or 0)
+            except ValueError:
+                position = 0
+            if laenge and position >= laenge - 30:
+                break
+            if modus == "stopped" and time.time() - start > 0.4:
+                break
+            if time.time() - start > (laenge / 1000 + 5 if laenge else 600):
+                break
+        mci(f"stop {alias}", None, 0, None)
+    finally:
+        mci(f"close {alias}", None, 0, None)
 
 
 def vorlesen(text, cfg):
@@ -1015,7 +1067,8 @@ def vorlesen(text, cfg):
             rate=cfg.get("stimmtempo", "+0%"), pitch=cfg.get("stimmhoehe", "-6Hz"),
         )
         asyncio.run(kommunikation.save(pfad))
-        mp3_abspielen(pfad)
+        if not SPRACH_STOPP.is_set():
+            mp3_abspielen(pfad)
         try:
             os.remove(pfad)
         except OSError:
@@ -1030,8 +1083,12 @@ def vorlesen(text, cfg):
             if "de" in (stimme.id or "").lower() or "german" in (stimme.name or "").lower():
                 engine.setProperty("voice", stimme.id)
                 break
-        engine.say(text)
-        engine.runAndWait()
+        # satzweise, damit ein Stopp schnell greift
+        for satz in re.split(r"(?<=[.!?])\s+", text):
+            if SPRACH_STOPP.is_set():
+                break
+            engine.say(satz)
+            engine.runAndWait()
         engine.stop()
 
 
@@ -1056,6 +1113,7 @@ class Aktivierungswort(threading.Thread):
         self.status = status
         self.aktiv = threading.Event()      # gesetzt = soll lauschen
         self.beenden = threading.Event()
+        self.sprechend = threading.Event()  # gesetzt = Jarvis spricht gerade (Unterbrechen moeglich)
         self.bezeichnung = "-"
 
     def run(self):
@@ -1097,7 +1155,8 @@ class Aktivierungswort(threading.Thread):
 
         def erkannt(daten):
             werte = modell.predict(np.frombuffer(daten, dtype=np.int16))
-            return bool(werte) and max(werte.values()) > 0.5
+            schwelle = 0.65 if self.sprechend.is_set() else 0.5
+            return bool(werte) and max(werte.values()) > schwelle
 
         return 1280, erkannt, modell.reset
 
@@ -1206,6 +1265,7 @@ def tray_starten(app):
         zeichner.ellipse((22, 22, 42, 42), fill=(64, 210, 255, 255))
     menue = pystray.Menu(
         pystray.MenuItem("Fenster anzeigen", lambda: app.im_ui(app.fenster_zeigen), default=True),
+        pystray.MenuItem("Stopp (Sprechen abbrechen)", lambda: app.stoppen()),
         pystray.MenuItem("Beenden", lambda: app.im_ui(app.beenden)),
     )
     icon = pystray.Icon("jarvis", bild, "Jarvis", menue)
@@ -1233,6 +1293,8 @@ class App(ctk.CTk):
         self.anhang = None
         self.beschaeftigt = False
         self.lauscher = None
+        self.unterbrochen = False
+        self.bind("<Escape>", lambda e: self.stoppen())
 
         self.chat = ctk.CTkTextbox(self, wrap="word", font=("Segoe UI", 14))
         self.chat.pack(fill="both", expand=True, padx=12, pady=(12, 6))
@@ -1260,6 +1322,8 @@ class App(ctk.CTk):
         leiste = ctk.CTkFrame(self, fg_color="transparent")
         leiste.pack(fill="x", padx=12, pady=(0, 12))
         ctk.CTkButton(leiste, text="Sprechen", width=95, command=self.sprechen).pack(side="left", padx=(0, 6))
+        ctk.CTkButton(leiste, text="Stopp", width=70, command=self.stoppen,
+                      fg_color="#5a1f1f", hover_color="#7a2a2a").pack(side="left", padx=(0, 6))
         ctk.CTkButton(leiste, text="Bildschirm", width=95, command=self.bildschirm).pack(side="left", padx=(0, 6))
         ctk.CTkButton(leiste, text="Datei anhaengen", width=120, command=self.datei_waehlen).pack(side="left", padx=(0, 6))
         ctk.CTkButton(leiste, text="Neues Gespraech", width=120, command=self.neues_gespraech).pack(side="left", padx=(0, 6))
@@ -1445,8 +1509,17 @@ class App(ctk.CTk):
             self.lauscher_pausieren()
             self.status("Lauschen aus")
 
+    def stoppen(self):
+        """Bricht die laufende Sprachausgabe sofort ab (Knopf, Esc, Tray)."""
+        SPRACH_STOPP.set()
+
     def aktivierungswort_erkannt(self):
         # laeuft im Lausch-Thread; die Aufnahme laeuft direkt im selben Mikrofon-Strom weiter
+        if self.lauscher and self.lauscher.sprechend.is_set():
+            # Unterbrechen wie bei Alexa: sofort still sein und zuhoeren
+            self.unterbrochen = True
+            SPRACH_STOPP.set()
+            self.lauscher.sprechend.clear()
         signalton()
         hud_setzen(zustand="hoert")
         self.status("Hoere zu ...")
@@ -1466,7 +1539,18 @@ class App(ctk.CTk):
             self.status(f"Nicht verstanden ({type(e).__name__})")
             self.im_ui(self.lauscher_fortsetzen)
             return
-        self.im_ui(lambda: self.senden(text))
+        if ist_stoppbefehl(text):
+            self.status("Verstanden - ich bin still.")
+            self.im_ui(self.lauscher_fortsetzen)
+            return
+        self.im_ui(lambda: self._senden_wenn_frei(text))
+
+    def _senden_wenn_frei(self, text, versuche=40):
+        # nach einer Unterbrechung kann die alte Antwort noch kurz "abschliessen"
+        if self.beschaeftigt and versuche > 0:
+            self.after(150, lambda: self._senden_wenn_frei(text, versuche - 1))
+            return
+        self.senden(text)
 
     # --- Aktionen
     def senden(self, text=None, bild=False):
@@ -1500,15 +1584,31 @@ class App(ctk.CTk):
         name = cfg.get("name", "Jarvis")
         self.im_ui(lambda: self.schreiben(name, antwort))
         hud_setzen(antwort=fuer_sprache_bereinigen(antwort)[:600])
+        self.unterbrochen = False
         if cfg.get("sprachausgabe") and not antwort.startswith("Fehler"):
             hud_setzen(zustand="spricht")
-            self.status("Spreche ...")
+            SPRACH_STOPP.clear()
+            kann_unterbrechen = bool(self.lauscher and cfg.get("aktivierungswort", True) and cfg.get("unterbrechen", True))
+            if kann_unterbrechen:
+                self.lauscher.sprechend.set()
+                self.lauscher.aktiv.set()   # waehrend des Sprechens auf "Hey Jarvis" hoeren
+                self.status(f"Spreche ... ('{self.lauscher.bezeichnung}' oder Esc unterbricht)")
+            else:
+                self.status("Spreche ... (Esc unterbricht)")
             try:
                 vorlesen(antwort, load_config())
             except Exception as e:
                 self.status(f"Sprachausgabe nicht moeglich: {e}")
+            finally:
+                if self.lauscher:
+                    self.lauscher.sprechend.clear()
         self.beschaeftigt = False
-        self.status(f"Bereit (letzte Antwort nach {time.time() - start:.1f} s)")
+        if self.unterbrochen:
+            return  # der Lausch-Thread nimmt bereits die neue Frage auf
+        if SPRACH_STOPP.is_set():
+            self.status("Gestoppt.")
+        else:
+            self.status(f"Bereit (letzte Antwort nach {time.time() - start:.1f} s)")
         self.im_ui(self.lauscher_fortsetzen)
 
     def sprechen(self):
@@ -1595,6 +1695,9 @@ class EinstellungsFenster(ctk.CTkToplevel):
 
         self.vorlesen_var = ctk.BooleanVar(value=bool(cfg.get("sprachausgabe", True)))
         ctk.CTkCheckBox(rahmen, text="Antworten vorlesen", variable=self.vorlesen_var).pack(anchor="w", padx=8, pady=(12, 0))
+        self.unterbrechen_var = ctk.BooleanVar(value=bool(cfg.get("unterbrechen", True)))
+        ctk.CTkCheckBox(rahmen, text="Mit dem Aktivierungswort unterbrechen, waehrend er spricht (wie bei Alexa)",
+                        variable=self.unterbrechen_var).pack(anchor="w", padx=8, pady=(8, 0))
 
         self.hintergrund_var = ctk.BooleanVar(value=bool(cfg.get("im_hintergrund_starten", False)))
         ctk.CTkCheckBox(rahmen, text="Beim Start direkt im Hintergrund laufen (nur Symbol unten rechts)",
@@ -1638,6 +1741,7 @@ class EinstellungsFenster(ctk.CTkToplevel):
         cfg["anbieter"] = self.anbieter_namen.get(self.anbieter_var.get(), "gemini")
         cfg["stimme"] = self.stimmen_namen.get(self.stimme_var.get(), "de-DE-ConradNeural")
         cfg["sprachausgabe"] = bool(self.vorlesen_var.get())
+        cfg["unterbrechen"] = bool(self.unterbrechen_var.get())
         cfg["im_hintergrund_starten"] = bool(self.hintergrund_var.get())
         cfg["auto_update"] = bool(self.update_var.get())
         try:
@@ -1724,6 +1828,12 @@ def selbsttest():
     pruefe("HUD-Schnittstelle", server_test)
     pruefe("Werkzeuge", lambda: json.dumps(TOOLS) and f"{len(TOOLS)} Stueck")
     pruefe("Persoenlichkeit", lambda: humor_anweisung(60) and None)
+
+    def stopp_test():
+        assert ist_stoppbefehl("Stopp!") and ist_stoppbefehl("Jarvis, sei still") and ist_stoppbefehl("Danke, das reicht")
+        assert not ist_stoppbefehl("Mach das Licht im Wohnzimmer an") and not ist_stoppbefehl("Stopp die Musik im Bad")
+
+    pruefe("Unterbrechen / Stopp-Befehle", stopp_test)
 
     def wakeword_modell():
         from openwakeword.model import Model

@@ -1,5 +1,11 @@
 # Änderungen
 
+## 1.0.1
+- Unterbrechen wie bei Alexa: „Hey Jarvis“ sagen, während er spricht – er verstummt sofort und hört zu
+- „Hey Jarvis, stopp“ (oder „danke“, „sei still“, „vergiss es“) bricht ab, ohne eine neue Frage zu stellen
+- Neuer Stopp-Knopf, Esc-Taste und Stopp im Symbol unten rechts
+- Unterbrechen in den Einstellungen abschaltbar
+
 ## 1.0.0
 - Erste Version mit Installer und automatischen Updates über GitHub-Releases
 - Chat per Text und Sprache, Aktivierungswort „Hey Jarvis“ (oder „Jarvis“ mit Picovoice-Schlüssel)
