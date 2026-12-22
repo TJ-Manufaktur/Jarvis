@@ -14,6 +14,7 @@ Persönlicher KI-Desktop-Assistent für Windows (nur privater Gebrauch). Sprache
   - Sprache: `vorlesen` (edge-tts), `aufnehmen`, `Aktivierungswort` (openWakeWord/Porcupine), `SPRACH_STOPP`.
   - HUD-Wallpaper: `hud_setzen(...)`, lokale Schnittstelle `127.0.0.1:8765/status`, Seite in `wallpaper/`.
   - `selbsttest()` – wird beim Bauen auf GitHub ausgeführt; muss "BESTANDEN" ergeben.
+- `persoenlichkeit.py` – Charaktere (`CHARAKTERE`), Regler-Texte, Gedächtnis (Fakten mit Kategorie) und automatisches Lernen.
 - `updater.py` – Update über GitHub-Releases. `selbstausbau.py` – dieser Selbst-Ausbau. Nicht ohne Auftrag ändern.
 - `installer/`, `.github/workflows/release.yml` – Installer und Release-Bau. Nicht ohne Auftrag ändern.
 

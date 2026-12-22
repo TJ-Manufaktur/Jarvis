@@ -22,6 +22,19 @@ Jarvis beendet, aktualisiert und neu gestartet. Einstellungen und Gedächtnis bl
 **Per Befehl:** „Hey Jarvis, update dich“ installiert eine neue Version sofort (ohne Rückfrage) und startet neu.
 „Such nach Updates“ bzw. „Welche Version hast du?“ schaut nur nach. „Starte neu“ startet Jarvis neu.
 
+## Persönlichkeit und Gedächtnis
+
+**Charakter** wählst du im Hauptfenster: Butler (klassischer Jarvis), Einsatzroboter im TARS-Stil (Deadpan-Humor),
+Kumpel, Frech oder Sachlich. Dazu kommen die Regler **Humor**, **Ehrlichkeit** und **Gesprächigkeit** und eine
+**eigene Beschreibung** (Einstellungen). Per Sprache geht das auch: „Ehrlichkeit auf 90 Prozent“, „Sei wie TARS“,
+„Sei gesprächiger“.
+
+**Kennenlernen:** Jarvis lernt im Hintergrund aus euren Gesprächen dazu (nur was du selbst sagst, nichts zu Gesundheit,
+Geld, Religion oder Politik) und fragt ab und zu nach. „Lern mich kennen“ startet eine Fragerunde. Im Fenster
+**Gedächtnis** siehst du alles, kannst Einträge ergänzen, einzeln löschen oder alles vergessen lassen. Das Gedächtnis
+liegt lokal auf deinem PC; für Antworten wird es an den gewählten KI-Anbieter mitgeschickt. Automatisches Lernen und
+Rückfragen lassen sich in den Einstellungen abschalten.
+
 ## Selbst-Ausbau
 
 Jarvis kann sich auf Auftrag selbst erweitern, z. B. „Hey Jarvis, bau dir eine Funktion ein, die mir morgens das Wetter

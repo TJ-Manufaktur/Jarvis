@@ -1,5 +1,12 @@
 # Änderungen
 
+## 1.1.0
+- Einstellbarer Charakter: Butler, Einsatzroboter im TARS-Stil (Deadpan-Humor), Kumpel, Frech, Sachlich
+- Neue Regler Ehrlichkeit und Gesprächigkeit, eigene Charakter-Beschreibung; per Sprache verstellbar („Ehrlichkeit auf 90 Prozent“)
+- Jarvis lernt dich kennen: lernt im Hintergrund aus Gesprächen, stellt ab und zu Rückfragen, „Lern mich kennen“ startet eine Fragerunde
+- Neues Fenster „Gedächtnis“: alles ansehen, ergänzen, einzeln löschen oder alles vergessen
+- Gedächtnis jetzt nach Themen geordnet; doppelte Einträge werden erkannt
+
 ## 1.0.5
 - Du kannst deine Spotify Client-ID und dein Client-Secret jetzt lokal in Jarvis eintragen.
 - Jarvis legt beim Start die Datei spotify_config.json mit leeren Feldern an und beschränkt den Zugriff auf deinen Windows-Benutzer.
