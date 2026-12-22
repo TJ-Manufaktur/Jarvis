@@ -28,7 +28,7 @@ import customtkinter as ctk
 from tkinter import filedialog, messagebox
 
 APP_NAME = "Jarvis"
-APP_VERSION = "1.0.2"
+APP_VERSION = "1.0.3"
 
 
 def ressource(name):
@@ -80,7 +80,9 @@ DEFAULT_CONFIG = {
     "hud_port": 8765,            # Schnittstelle fuer das Wallpaper (nur lokal erreichbar)
     "im_hintergrund_starten": False,
     "auto_update": True,
-    "unterbrechen": True,        # "Hey Jarvis" stoppt ihn, waehrend er spricht (wie bei Alexa)
+    "unterbrechen": True,
+    "ausbau_ordner": "",         # leer = %USERPROFILE%\\Jarvis-Entwicklung (Arbeitskopie fuer den Selbst-Ausbau)
+    "ausbau_modell": "sonnet",   # Claude-Modell fuer den Selbst-Ausbau (sonnet = gut im Programmieren, haiku = sparsamer)        # "Hey Jarvis" stoppt ihn, waehrend er spricht (wie bei Alexa)
 }
 
 STIMMEN = {
@@ -576,6 +578,13 @@ TOOLS = [
                        "Nur nutzen, wenn der Nutzer ausdruecklich will, dass DU (Jarvis) dich aktualisierst bzw. nach Updates suchst.",
         "parameters": {"type": "object", "properties": {"nur_pruefen": {"type": "boolean", "description": "true = nur nachsehen, nicht installieren"}}}}},
     {"type": "function", "function": {
+        "name": "jarvis_erweitern",
+        "description": "Baut eine neue Funktion in Jarvis (dich selbst) ein bzw. aendert dein Verhalten im Programmcode - mit Claude Code. "
+                       "Nur nutzen, wenn der Nutzer ausdruecklich will, dass du dich selbst erweiterst/umbaust/programmierst. "
+                       "Formuliere den Auftrag vollstaendig und konkret mit allen Details, die der Nutzer genannt hat.",
+        "parameters": {"type": "object", "properties": {"auftrag": {"type": "string", "description": "Genaue Beschreibung der Erweiterung"}},
+                       "required": ["auftrag"]}}},
+    {"type": "function", "function": {
         "name": "jarvis_neustarten",
         "description": "Startet Jarvis (dich selbst) neu. Nur auf ausdruecklichen Wunsch des Nutzers.",
         "parameters": {"type": "object", "properties": {"grund": {"type": "string"}}}}},
@@ -694,6 +703,8 @@ class Assistent:
             return ha_aktion(cfg, domain, args.get("service", ""), args.get("entity_id", ""), daten)
         if name == "jarvis_aktualisieren":
             return self.ui.update_per_befehl(nur_pruefen=bool(args.get("nur_pruefen")))
+        if name == "jarvis_erweitern":
+            return self.ui.ausbau_starten(args.get("auftrag", ""))
         if name == "jarvis_neustarten":
             self.ui.nach_antwort = self.ui.neustarten
             return "Neustart wird direkt nach deiner Antwort ausgefuehrt. Kuendige ihn kurz an."
@@ -1339,6 +1350,7 @@ class App(ctk.CTk):
         self.beschaeftigt = False
         self.lauscher = None
         self.unterbrochen = False
+        self.ausbau_laeuft = False
         self.nach_antwort = None   # z. B. Neustart oder Update, ausgefuehrt nachdem die Antwort gesprochen wurde
         self.bind("<Escape>", lambda e: self.stoppen())
 
@@ -1510,6 +1522,129 @@ class App(ctk.CTk):
         self.nach_antwort = lambda: self.update_installieren(info)
         return (f"Version {info['latest']} ist verfuegbar, {anrede}. Ich lade sie jetzt herunter und starte danach neu. "
                 "Einstellungen und Gedaechtnis bleiben erhalten.")
+
+    # --- Selbst-Ausbau mit Claude Code
+    def _ausbau_ordner(self):
+        import selbstausbau
+
+        return load_config().get("ausbau_ordner") or selbstausbau.standard_ordner()
+
+    def ausbau_starten(self, auftrag):
+        """Vom KI-Werkzeug aufgerufen (Arbeits-Thread). Startet den Ausbau im Hintergrund."""
+        import selbstausbau
+
+        auftrag = (auftrag or "").strip()
+        if len(auftrag) < 8:
+            return "Der Auftrag ist zu ungenau. Frag den Nutzer, was genau eingebaut werden soll."
+        if self.ausbau_laeuft:
+            return "Es laeuft bereits ein Ausbau. Sag dem Nutzer, dass er warten soll, bis dieser fertig ist."
+        fehlt = selbstausbau.voraussetzungen(_claude_befehl())
+        if fehlt:
+            return "Der Selbst-Ausbau geht noch nicht: " + " ".join(fehlt)
+        cfg = load_config()
+        if not self.bestaetigen(f"Selbst-Ausbau mit Claude Code starten?\n\nAuftrag:\n{auftrag[:900]}\n\n"
+                                f"Modell: {cfg.get('ausbau_modell') or 'sonnet'} (verbraucht Kontingent deines Claude-Abos)\n"
+                                f"Arbeitsordner: {self._ausbau_ordner()}\n\n"
+                                "Es wird nichts veroeffentlicht, bevor du die Aenderungen gesehen und bestaetigt hast."):
+            return "Der Nutzer hat den Ausbau abgelehnt."
+        self.ausbau_laeuft = True
+        threading.Thread(target=self._ausbau_arbeiten, args=(auftrag,), daemon=True).start()
+        return ("Der Ausbau laeuft jetzt im Hintergrund und dauert meist einige Minuten. Sag dem Nutzer kurz, dass du dich "
+                "meldest, sobald die Aenderungen zum Pruefen bereitstehen, und dass er dich solange normal nutzen kann.")
+
+    def _ausbau_status(self, text):
+        self.status(text)
+        hud_setzen(antwort=text)
+
+    def _ansage(self, text):
+        """Kurze Ansage, ohne eine laufende Antwort zu stoeren."""
+        if load_config().get("sprachausgabe") and not self.beschaeftigt:
+            threading.Thread(target=vorlesen, args=(text, load_config()), daemon=True).start()
+
+    def _ausbau_arbeiten(self, auftrag):
+        import selbstausbau
+
+        cfg = load_config()
+        try:
+            ergebnis = selbstausbau.ausbauen(_claude_befehl(), self._ausbau_ordner(), auftrag,
+                                             cfg.get("ausbau_modell") or "sonnet", self._ausbau_status,
+                                             os.path.join(daten_ordner(), "ausbau_protokoll.log"))
+        except Exception as e:
+            traceback.print_exc()
+            self.ausbau_laeuft = False
+            self.status("Ausbau fehlgeschlagen.")
+            self._ansage(f"{cfg.get('anrede', 'Sir')}, der Ausbau ist leider fehlgeschlagen. Details stehen im Fenster.")
+            meldung = str(e)
+
+            def zeigen():
+                self.fenster_zeigen()
+                messagebox.showerror(APP_NAME, f"Ausbau fehlgeschlagen:\n\n{meldung}", parent=self)
+
+            self.im_ui(zeigen)
+            return
+        self.status("Ausbau fertig - bitte Aenderungen pruefen.")
+        self._ansage(f"{cfg.get('anrede', 'Sir')}, die Erweiterung ist fertig: {ergebnis['titel']}. "
+                     "Bitte schau dir die Aenderungen an und entscheide, ob ich sie veroeffentlichen soll.")
+        self.im_ui(lambda: AusbauDialog(self, ergebnis))
+
+    def ausbau_entschieden(self, ergebnis, veroeffentlichen):
+        import selbstausbau
+
+        ordner = self._ausbau_ordner()
+
+        def arbeiten():
+            if not veroeffentlichen:
+                selbstausbau.verwerfen(ordner)
+                self.ausbau_laeuft = False
+                self.status("Ausbau verworfen.")
+                return
+            try:
+                neu = selbstausbau.veroeffentlichen(ordner, ergebnis, self.status)
+            except Exception as e:
+                self.ausbau_laeuft = False
+                meldung = str(e)
+                self.im_ui(lambda: messagebox.showerror(APP_NAME, f"Veroeffentlichen fehlgeschlagen:\n\n{meldung}", parent=self))
+                return
+            self.ausbau_laeuft = False
+            self.status(f"Version {neu} hochgeladen - GitHub baut sie jetzt (ca. 4 Minuten).")
+            self._ansage(f"Hochgeladen. GitHub baut jetzt Version {neu}. Ich sage Bescheid, wenn sie bereit ist.")
+            self._auf_release_warten(neu)
+
+        threading.Thread(target=arbeiten, daemon=True).start()
+
+    def _auf_release_warten(self, version):
+        import updater
+
+        ende = time.time() + 25 * 60
+        while time.time() < ende:
+            time.sleep(30)
+            try:
+                info = updater.check(APP_VERSION)
+            except Exception:
+                continue
+            if info.get("latest") == version and info.get("setup_url"):
+                self.status(f"Version {version} ist fertig gebaut.")
+                if not updater.is_installed():
+                    self.im_ui(lambda: messagebox.showinfo(
+                        APP_NAME, f"Version {version} ist auf GitHub veroeffentlicht.\n"
+                                  "Du startest Jarvis aus dem Quellcode - bitte dort die neuen Dateien holen.", parent=self))
+                    return
+                self._ansage(f"{load_config().get('anrede', 'Sir')}, Version {version} ist fertig gebaut und getestet. "
+                             "Soll ich sie installieren?")
+
+                def fragen():
+                    self.fenster_zeigen()
+                    if messagebox.askyesno("Ausbau fertig", f"Version {version} ist fertig gebaut und auf GitHub getestet.\n\n"
+                                                            "Jetzt installieren? Jarvis startet dafuer neu.", parent=self):
+                        self.update_installieren(info)
+
+                self.im_ui(fragen)
+                return
+        self.status("Kein neues Release erschienen.")
+        self.im_ui(lambda: messagebox.showwarning(
+            APP_NAME, f"Version {version} ist nach 25 Minuten nicht auf GitHub erschienen.\nVermutlich ist der Test beim "
+                      "Bauen fehlgeschlagen. Details: https://github.com/TJ-Manufaktur/Jarvis/actions\n\n"
+                      "Deine installierte Version laeuft unveraendert weiter.", parent=self))
 
     def neustarten(self):
         """Startet Jarvis neu: neue Instanz starten (wartet, bis diese hier beendet ist), dann beenden."""
@@ -1758,6 +1893,67 @@ class App(ctk.CTk):
         EinstellungsFenster(self)
 
 
+class AusbauDialog(ctk.CTkToplevel):
+    """Zeigt die Aenderungen des Selbst-Ausbaus und laesst den Nutzer entscheiden."""
+
+    def __init__(self, master, ergebnis):
+        super().__init__(master)
+        self.master_app = master
+        self.ergebnis = ergebnis
+        self.entschieden = False
+        self.title("Selbst-Ausbau: Aenderungen pruefen")
+        self.geometry("860x680")
+        master.fenster_zeigen()
+        self.transient(master)
+        self.after(150, self.lift)
+
+        if ergebnis["test_ok"] is True:
+            test, farbe = "Selbsttest auf deinem PC: BESTANDEN", "#3fbf7f"
+        elif ergebnis["test_ok"] is False:
+            test, farbe = "Selbsttest auf deinem PC: FEHLGESCHLAGEN - besser verwerfen", "#e06060"
+        else:
+            test, farbe = "Kein lokaler Test moeglich (kein Python gefunden) - GitHub testet beim Bauen", "#d0a040"
+        ctk.CTkLabel(self, text=ergebnis["titel"], font=("Segoe UI", 17, "bold"), anchor="w", wraplength=820,
+                     justify="left").pack(fill="x", padx=16, pady=(14, 2))
+        ctk.CTkLabel(self, text=test, text_color=farbe, anchor="w").pack(fill="x", padx=16)
+        if ergebnis.get("sensibel"):
+            ctk.CTkLabel(self, text="Achtung: Update-/Installer-/Ausbau-Dateien wurden geaendert: " + ", ".join(ergebnis["sensibel"]),
+                         text_color="#e0a040", anchor="w", wraplength=820, justify="left").pack(fill="x", padx=16)
+
+        feld = ctk.CTkTextbox(self, wrap="none", font=("Consolas", 12))
+        feld.pack(fill="both", expand=True, padx=16, pady=10)
+        teile = ["AUFTRAG", ergebnis["auftrag"], "", "AENDERUNGEN"] + [f"- {p}" for p in ergebnis["punkte"]]
+        if ergebnis.get("hinweise") and ergebnis["hinweise"].strip().lower() not in ("keine", "keine."):
+            teile += ["", "HINWEISE", ergebnis["hinweise"]]
+        if ergebnis.get("kosten"):
+            teile += ["", f"Rechenaufwand laut Claude Code: ca. {ergebnis['kosten']:.2f} USD (ueber dein Abo abgedeckt)"]
+        teile += ["", "DATEIEN", ergebnis["diffstat"], "", "TESTAUSGABE", (ergebnis["test_text"] or "")[-1500:], "",
+                  "CODE-AENDERUNGEN (+ neu, - entfernt)", ergebnis["diff"][:60000]]
+        feld.insert("1.0", "\n".join(teile))
+        feld.configure(state="disabled")
+
+        knoepfe = ctk.CTkFrame(self, fg_color="transparent")
+        knoepfe.pack(fill="x", padx=16, pady=(0, 14))
+        ctk.CTkButton(knoepfe, text="Verwerfen", fg_color="#5a1f1f", hover_color="#7a2a2a",
+                      command=lambda: self.entscheiden(False)).pack(side="left")
+        ctk.CTkButton(knoepfe, text="Veroeffentlichen (nach GitHub hochladen)", width=280,
+                      command=lambda: self.entscheiden(True)).pack(side="right")
+        self.protocol("WM_DELETE_WINDOW", lambda: self.entscheiden(False))
+
+    def entscheiden(self, veroeffentlichen):
+        if self.entschieden:
+            return
+        if veroeffentlichen and self.ergebnis["test_ok"] is False:
+            if not messagebox.askyesno(APP_NAME, "Der Selbsttest ist fehlgeschlagen. Trotzdem hochladen?\n"
+                                                 "(GitHub baut dann vermutlich keine neue Version.)", parent=self):
+                return
+        elif not veroeffentlichen and not messagebox.askyesno(APP_NAME, "Aenderungen wirklich verwerfen?", parent=self):
+            return
+        self.entschieden = True
+        self.master_app.ausbau_entschieden(self.ergebnis, veroeffentlichen)
+        self.destroy()
+
+
 class EinstellungsFenster(ctk.CTkToplevel):
     def __init__(self, master):
         super().__init__(master)
@@ -1816,6 +2012,9 @@ class EinstellungsFenster(ctk.CTkToplevel):
         self.update_var = ctk.BooleanVar(value=bool(cfg.get("auto_update", True)))
         ctk.CTkCheckBox(rahmen, text="Beim Start automatisch nach Updates suchen (GitHub)",
                         variable=self.update_var).pack(anchor="w", padx=8, pady=(10, 0))
+
+        feld("ausbau_ordner", "Selbst-Ausbau: Arbeitsordner (leer = Benutzerordner\\Jarvis-Entwicklung)")
+        feld("ausbau_modell", "Selbst-Ausbau: Claude-Modell (sonnet = besser programmieren, haiku = sparsamer)")
 
         feld("ha_url", "Home-Assistant-Adresse")
         feld("ha_token", "Home-Assistant-Token (Profil > Sicherheit > Langlebige Zugriffstoken)", geheim=True)
@@ -1953,6 +2152,19 @@ def selbsttest():
             assert lokaler_befehl(satz) == erwartet, f"{satz!r} -> {lokaler_befehl(satz)!r}"
 
     pruefe("Befehle Update / Neustart", befehle_test)
+
+    def ausbau_test():
+        import selbstausbau as sa
+
+        assert sa.version_erhoehen("1.0.9") == "1.0.10"
+        assert 'APP_VERSION = "2.3.5"' in sa.version_setzen('APP_VERSION = "2.3.4"', "2.3.5")
+        log = sa.changelog_ergaenzen("# Änderungen\n\n## 1.0.0\n- alt\n", "1.0.1", "Neu", ["a"])
+        assert log.index("## 1.0.1") < log.index("## 1.0.0")
+        z = sa.zusammenfassung_parsen("TITEL: Wetter\nAENDERUNGEN:\n- eins\n- zwei\nHINWEISE: keine")
+        assert z["titel"] == "Wetter" and z["punkte"] == ["eins", "zwei"]
+        assert any(t["function"]["name"] == "jarvis_erweitern" for t in TOOLS)
+
+    pruefe("Selbst-Ausbau (Logik)", ausbau_test)
 
     def wakeword_modell():
         from openwakeword.model import Model
