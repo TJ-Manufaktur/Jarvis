@@ -1,5 +1,10 @@
 # Änderungen
 
+## 1.4.1
+- Flüssigere, menschlichere Aussprache: Jarvis formuliert zusammenhängende Sätze mit Kommas nur, wo die Grammatik sie verlangt
+- Keine künstlichen Pausen mehr durch Klammern, Kommas vor „und“/„oder“ und Gedankenstriche
+- Sprechtempo minimal schneller (Gesprächs- statt Vorlesetempo, in den Einstellungen änderbar)
+
 ## 1.4.0
 - Neuer KI-Anbieter: ChatGPT über das eigene Plus/Pro-Abo – offiziell über OpenAIs „Sign in with ChatGPT“, ohne API-Schlüssel
 - Einstellungen: „Mit ChatGPT verbinden“, „Testen“, „Trennen“ (widerruft den Zugang bei OpenAI); schnelles Modell wird automatisch gewählt

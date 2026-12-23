@@ -28,7 +28,7 @@ import customtkinter as ctk
 from tkinter import filedialog, messagebox
 
 APP_NAME = "Jarvis"
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.4.1"
 
 
 def ressource(name):
@@ -81,7 +81,7 @@ DEFAULT_CONFIG = {
     "auto_lernen": True,         # lernt im Hintergrund Fakten ueber dich aus den Gespraechen
     "stimme": "de-DE-FlorianMultilingualNeural",
     "stimmhoehe": "+0Hz",        # Tonhoehe verstellen klingt schnell kuenstlich - besser bei +0Hz lassen
-    "stimmtempo": "+0%",
+    "stimmtempo": "+5%",         # minimal schneller wirkt im Gespraech natuerlicher als Vorlesetempo
     "aktivierungswort": True,
     "picovoice_key": "",         # leer = "Hey Jarvis" (openWakeWord), gesetzt = "Jarvis" (Porcupine)
     "sprechpause": 1.4,          # Sekunden Stille, bis die Aufnahme endet
@@ -137,6 +137,16 @@ def load_config():
     cfg.update(gespeichert)
     if cfg.get("anbieter") == "gemini" and cfg.get("model") == "gemini-3.8-flash":
         cfg["model"] = "gemini-3.5-flash-lite"  # alter Standard war fuer Sprachbefehle zu langsam
+    if not cfg.get("stimme_v3"):
+        # Sprechtempo einmalig von Vorlese- auf Gespraechstempo, sofern noch der alte Standard eingestellt ist
+        if cfg.get("stimmtempo") in ("+0%", "0%", ""):
+            cfg["stimmtempo"] = "+5%"
+        cfg["stimme_v3"] = True
+        if gespeichert:
+            try:
+                save_json(CONFIG_PATH, cfg)
+            except Exception:
+                pass
     if not cfg.get("stimme_v2"):
         # alte Standardstimme (Conrad, kuenstlich tiefer gestellt) einmalig auf die natuerlichere umstellen
         if cfg.get("stimme") == "de-DE-ConradNeural" and cfg.get("stimmhoehe") == "-6Hz":
@@ -1128,8 +1138,11 @@ class Assistent:
             f"Sprich den Nutzer mit '{cfg.get('anrede', 'Sir')}' an (nicht in jedem Satz, eher am Anfang oder Ende).\n"
             f"Antworte auf {sprache}, kurz und direkt. Deine Antworten werden meist vorgelesen: "
             "keine Tabellen, keine Aufzaehlungszeichen, kein Markdown, keine Emojis, eher zwei bis vier gesprochene Saetze.\n"
-            "Formuliere so, wie ein Mensch im Gespraech spricht: natuerliche, eher kurze Saetze mit Kommas fuer Sprechpausen, "
-            "keine Abkuerzungen (also 'zum Beispiel' statt 'z. B.'), keine Klammern, Zahlen und Uhrzeiten so, wie man sie sagt.\n"
+            "Formuliere so, wie ein Mensch im lockeren Gespraech spricht: fluessige, zusammenhaengende Saetze, die man ohne "
+            "Stocken vorlesen kann. Setze Kommas sparsam und nur dort, wo die Grammatik sie wirklich verlangt. Keine Einschuebe, "
+            "keine Komma-Ketten und keine Aufzaehlungen mit vielen Kommas - verbinde lieber mit 'und' oder beginne einen neuen "
+            "Satz. Keine Abkuerzungen (also 'zum Beispiel' statt 'z. B.'), keine Klammern, keine Gedankenstriche, Zahlen und "
+            "Uhrzeiten so, wie man sie sagt.\n"
             + humor_anweisung(int(cfg.get("humor", 60)), cfg) + "\n\n"
             "Nutze die Werkzeuge, wenn sie helfen. Schreibe Dateien nur auf ausdruecklichen Wunsch. "
             "Speichere mit 'merken' (mit passender Kategorie), wenn der Nutzer etwas gemerkt haben will oder im Kennenlern-Modus "
@@ -1739,8 +1752,13 @@ def fuer_sprache_bereinigen(text, englisch=False):
         text = re.sub(r"\b([01]?\d|2[0-3]):([0-5]\d)(\s?Uhr)?\b",
                       lambda m: f"{int(m.group(1))} Uhr" + ("" if m.group(2) == "00" else f" {int(m.group(2))}"), text)
         text = text.replace(" & ", " und ").replace("->", " zu ").replace("=>", " zu ")
-    # Klammern als kurze Einschuebe sprechen (Kommas = natuerliche Pausen)
-    text = re.sub(r"\s*\(([^()]{1,120})\)", r", \1,", text)
+    # Klammern: kurze einfach mitlesen (ohne Pausen), laengere als Einschub
+    text = re.sub(r"\s*\(([^()]{1,120})\)",
+                  lambda m: (" " + m.group(1)) if len(m.group(1).split()) <= 5 else f", {m.group(1)},", text)
+    # Kommas, die beim Sprechen nur unnoetige Pausen machen: vor "und", "oder", "sowie", "bzw."
+    text = re.sub(r",\s+(und|oder|sowie|beziehungsweise|bzw\.)\s", r" \1 ", text)
+    # Gedankenstrich zwischen zwei Satzteilen -> einfaches Komma (kuerzere, natuerlichere Pause)
+    text = re.sub(r"\s+[–—]\s+", ", ", text)
     text = re.sub(r",\s*([.!?])", r"\1", text)
     text = re.sub(r"\s+([,.!?;:])", r"\1", text)
     text = re.sub(r"([,;:])(?=[^\W\d_])", r"\1 ", text)   # Leerzeichen nach Satzzeichen, aber nicht in 21,5 oder 14:30
@@ -4355,6 +4373,9 @@ def selbsttest():
         assert "(" not in t and "Uhr Uhr" not in t
         assert "14:30" in fuer_sprache_bereinigen("Meeting at 14:30, e.g. today", englisch=True)
         assert "Florian" in STIMMEN[DEFAULT_CONFIG["stimme"]]
+        # weniger unnoetige Pausen: kein Komma vor "und"/"oder", kurze Klammern ohne Kommas, Gedankenstrich -> Komma
+        t = fuer_sprache_bereinigen("Das Licht ist an, und die Heizung laeuft (im Bad). Fertig – das Teil liegt bereit.")
+        assert t == "Das Licht ist an und die Heizung laeuft im Bad. Fertig, das Teil liegt bereit.", t
 
     pruefe("Natuerliche Aussprache (Textaufbereitung)", sprech_test)
 
