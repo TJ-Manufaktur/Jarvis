@@ -28,7 +28,7 @@ import customtkinter as ctk
 from tkinter import filedialog, messagebox
 
 APP_NAME = "Jarvis"
-APP_VERSION = "1.4.1"
+APP_VERSION = "1.5.0"
 
 
 def ressource(name):
@@ -98,6 +98,10 @@ DEFAULT_CONFIG = {
     "im_hintergrund_starten": False,
     "auto_update": True,
     "unterbrechen": True,
+    "nachfrage_zuhoeren": True,  # endet die Antwort mit einer Frage, direkt weiter zuhoeren (ohne "Hey Jarvis")
+    "gespraechsmodus": False,    # nach JEDER gesprochenen Antwort kurz weiter zuhoeren
+    "zuhoer_sekunden": 7,        # so lange wartet er nach seiner Antwort, ob du etwas sagst
+    "zuhoer_ton": False,         # leiser Ton, wenn er weiter zuhoert
     "ausbau_ordner": "",         # leer = %USERPROFILE%\\Jarvis-Entwicklung (Arbeitskopie fuer den Selbst-Ausbau)
     "ausbau_modell": "sonnet",   # Claude-Modell fuer den Selbst-Ausbau (sonnet = gut im Programmieren, haiku = sparsamer)        # "Hey Jarvis" stoppt ihn, waehrend er spricht (wie bei Alexa)
 }
@@ -1143,6 +1147,9 @@ class Assistent:
             "keine Komma-Ketten und keine Aufzaehlungen mit vielen Kommas - verbinde lieber mit 'und' oder beginne einen neuen "
             "Satz. Keine Abkuerzungen (also 'zum Beispiel' statt 'z. B.'), keine Klammern, keine Gedankenstriche, Zahlen und "
             "Uhrzeiten so, wie man sie sagt.\n"
+            "Wenn du eine Rueckfrage stellst, hoerst du automatisch weiter zu und der Nutzer antwortet direkt - fuehre also "
+            "ein natuerliches Gespraech. Stell Rueckfragen aber nur, wenn sie wirklich weiterhelfen, und erledige eindeutige "
+            "Befehle ohne Nachfrage.\n"
             + humor_anweisung(int(cfg.get("humor", 60)), cfg) + "\n\n"
             "Nutze die Werkzeuge, wenn sie helfen. Schreibe Dateien nur auf ausdruecklichen Wunsch. "
             "Speichere mit 'merken' (mit passender Kategorie), wenn der Nutzer etwas gemerkt haben will oder im Kennenlern-Modus "
@@ -1689,18 +1696,28 @@ def sprache_erkennen(audio, sprache="de-DE"):
     return erkenner.recognize_google(sr.AudioData(audio, RATE, 2), language=sprache)
 
 
-def mikrofon_aufnahme(pause_s=1.4):
-    """Fuer den Knopf 'Sprechen': eigenes Mikrofon oeffnen und aufnehmen."""
+def mikrofon_aufnahme(pause_s=1.4, start_timeout_s=6.0, verwerfen_s=0.0):
+    """Fuer den Knopf 'Sprechen' und das Weiter-Zuhoeren: eigenes Mikrofon oeffnen und aufnehmen."""
     import pyaudio
 
     pa = pyaudio.PyAudio()
     strom = pa.open(rate=RATE, channels=1, format=pyaudio.paInt16, input=True, frames_per_buffer=1024)
     try:
-        return aufnehmen(lambda n: verstaerken(strom.read(n, exception_on_overflow=False)), 1024, pause_s=pause_s)
+        return aufnehmen(lambda n: verstaerken(strom.read(n, exception_on_overflow=False)), 1024, pause_s=pause_s,
+                         start_timeout_s=start_timeout_s, verwerfen_s=verwerfen_s)
     finally:
         strom.stop_stream()
         strom.close()
         pa.terminate()
+
+
+def ist_rueckfrage(antwort):
+    """True, wenn der letzte gesprochene Satz eine Frage ist ('Soll ich das Licht auch dimmen?')."""
+    text = fuer_sprache_bereinigen(antwort or "").strip()
+    if not text:
+        return False
+    saetze = [x for x in re.split(r"(?<=[.!?])\s+", text) if x.strip()]
+    return "?" in saetze[-1]
 
 
 def stimme_ist_englisch(stimme):
@@ -1806,6 +1823,10 @@ LOKALE_BEFEHLE = [
     ("pruefen", r"gibt es (ein |eine )?(update|updates|neue version)( fuer dich)?"),
     ("pruefen", r"(welche version (hast|bist) du|auf welcher version bist du|version)"),
     ("neustart", r"(starte?|start) (dich )?neu|neustart(en)?|neu starten|(restart|reboot)( yourself)?|starte dich neu"),
+    ("gespraech_an", r"(gespraechsmodus|unterhaltungsmodus|konversationsmodus) (an|ein|einschalten|aktivieren|starten)|"
+                     r"(schalte?|mach) (den )?(gespraechsmodus|unterhaltungsmodus) (an|ein)|lass uns (ein bisschen )?(reden|quatschen|plaudern)"),
+    ("gespraech_aus", r"(gespraechsmodus|unterhaltungsmodus|konversationsmodus) (aus|beenden|ausschalten|deaktivieren)|"
+                      r"(schalte?|mach) (den )?(gespraechsmodus|unterhaltungsmodus) aus"),
 ]
 
 
@@ -2211,6 +2232,8 @@ class App(ctk.CTk):
         self.beschaeftigt = False
         self.lauscher = None
         self.unterbrochen = False
+        self.per_sprache = False        # letzte Eingabe war gesprochen (dann darf er danach weiter zuhoeren)
+        self.nachfrage_laeuft = False   # hoert gerade ohne "Hey Jarvis" weiter zu
         self.ausbau_laeuft = False
         self.lern_zaehler = 0
         self.lern_laeuft = threading.Lock()
@@ -3099,8 +3122,10 @@ class App(ctk.CTk):
 
     def aufnahme_fertig(self, audio):
         """Wird aus einem Hintergrund-Thread aufgerufen."""
+        nachfrage, self.nachfrage_laeuft = self.nachfrage_laeuft, False
         if not audio:
-            self.status("Nichts gehoert.")
+            # beim Weiter-Zuhoeren ist Schweigen normal: Gespraech einfach beenden
+            self.status("Bereit." if nachfrage else "Nichts gehoert.")
             self.im_ui(self.lauscher_fortsetzen)
             return
         hud_setzen(zustand="denkt")
@@ -3126,6 +3151,7 @@ class App(ctk.CTk):
             self.status("Verstanden - ich bin still.")
             self.im_ui(self.lauscher_fortsetzen)
             return
+        self.per_sprache = True
         self.im_ui(lambda: self._senden_wenn_frei(text))
 
     def _senden_wenn_frei(self, text, versuche=40):
@@ -3139,6 +3165,8 @@ class App(ctk.CTk):
     def senden(self, text=None, bild=False):
         if self.beschaeftigt:
             return
+        if text is None:
+            self.per_sprache = False     # getippt -> danach nicht automatisch zuhoeren
         text = text if text is not None else self.eingabe.get().strip()
         if not text and not bild:
             self.lauscher_fortsetzen()
@@ -3191,6 +3219,13 @@ class App(ctk.CTk):
                 stumm = aktion not in ("spielen", "status") and not antwort.startswith("Fehler")
             elif befehl in ("update", "pruefen"):
                 antwort = self.update_per_befehl(nur_pruefen=(befehl == "pruefen"))
+            elif befehl in ("gespraech_an", "gespraech_aus"):
+                neu = load_config()
+                neu["gespraechsmodus"] = befehl == "gespraech_an"
+                config_speichern(neu)
+                antwort = ("Gespraechsmodus an. Ich hoere nach jeder Antwort kurz weiter zu, du musst mich nicht jedes Mal rufen."
+                           if neu["gespraechsmodus"] else
+                           "Gespraechsmodus aus. Nach Rueckfragen hoere ich trotzdem weiter zu.")
             elif befehl == "neustart":
                 self.nach_antwort = self.neustarten
                 antwort = f"Sehr wohl, {cfg.get('anrede', 'Sir')}. Ich starte neu und bin in wenigen Sekunden zurueck."
@@ -3238,24 +3273,39 @@ class App(ctk.CTk):
             return
         if SPRACH_STOPP.is_set():
             self.status("Gestoppt.")
+            self.im_ui(self.lauscher_fortsetzen)
+            return
+        self.status(f"Bereit (letzte Antwort nach {time.time() - start:.1f} s)")
+        cfg = load_config()
+        weiter = (self.per_sprache and wird_gesprochen and not stumm and not self.dolmetscher and
+                  (cfg.get("gespraechsmodus") or (cfg.get("nachfrage_zuhoeren", True) and ist_rueckfrage(antwort))))
+        if weiter:
+            # wie in einem echten Gespraech: direkt auf die Antwort warten, ohne "Hey Jarvis"
+            self.im_ui(lambda: self.sprechen(nachfrage=True))
         else:
-            self.status(f"Bereit (letzte Antwort nach {time.time() - start:.1f} s)")
-        self.im_ui(self.lauscher_fortsetzen)
+            self.im_ui(self.lauscher_fortsetzen)
 
-    def sprechen(self):
+    def sprechen(self, nachfrage=False):
         if self.beschaeftigt:
             return
+        cfg = load_config()
         musik_ducken()
         self.lauscher_pausieren()
         hud_setzen(zustand="hoert")
-        self.status("Hoere zu ... jetzt sprechen")
-        pause = float(load_config().get("sprechpause", 1.4))
+        self.nachfrage_laeuft = nachfrage
+        self.status("Ich hoere zu ... einfach antworten" if nachfrage else "Hoere zu ... jetzt sprechen")
+        pause = float(cfg.get("sprechpause", 1.4))
+        frist = max(3.0, min(20.0, float(cfg.get("zuhoer_sekunden", 7) or 7))) if nachfrage else 6.0
+        if nachfrage and cfg.get("zuhoer_ton"):
+            signalton()
 
         def hoeren():
             time.sleep(0.15)  # Lausch-Strom kurz freigeben lassen
             try:
-                audio = mikrofon_aufnahme(pause)
+                # beim Weiter-Zuhoeren die ersten Millisekunden verwerfen (Nachhall der eigenen Stimme)
+                audio = mikrofon_aufnahme(pause, start_timeout_s=frist, verwerfen_s=0.25 if nachfrage else 0.0)
             except Exception as e:
+                self.nachfrage_laeuft = False
                 self.status(f"Mikrofon-Fehler: {e}")
                 self.im_ui(self.lauscher_fortsetzen)
                 return
@@ -3835,6 +3885,20 @@ class EinstellungsFenster(ctk.CTkToplevel):
 
         self.vorlesen_var = ctk.BooleanVar(value=bool(cfg.get("sprachausgabe", True)))
         ctk.CTkCheckBox(rahmen, text="Antworten vorlesen", variable=self.vorlesen_var).pack(anchor="w", padx=8, pady=(12, 0))
+        ctk.CTkLabel(rahmen, text="Gespraech", font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=8, pady=(16, 0))
+        self.nachfrage_var = ctk.BooleanVar(value=bool(cfg.get("nachfrage_zuhoeren", True)))
+        ctk.CTkCheckBox(rahmen, text="Nach einer Rueckfrage direkt zuhoeren (ohne 'Hey Jarvis')",
+                        variable=self.nachfrage_var).pack(anchor="w", padx=8, pady=(6, 0))
+        self.gespraech_var = ctk.BooleanVar(value=bool(cfg.get("gespraechsmodus", False)))
+        ctk.CTkCheckBox(rahmen, text="Gespraechsmodus: nach jeder Antwort kurz weiter zuhoeren",
+                        variable=self.gespraech_var).pack(anchor="w", padx=8, pady=(6, 0))
+        self.zuhoerton_var = ctk.BooleanVar(value=bool(cfg.get("zuhoer_ton", False)))
+        ctk.CTkCheckBox(rahmen, text="Leiser Ton, wenn er weiter zuhoert", variable=self.zuhoerton_var).pack(anchor="w", padx=8, pady=(6, 0))
+        feld("zuhoer_sekunden", "Wie lange er nach seiner Antwort wartet (Sekunden, 3 bis 20)")
+        ctk.CTkLabel(rahmen, text="Gilt nur, wenn du ihn per Sprache angesprochen hast. Sagst du nichts, wartet er wieder auf "
+                                  "'Hey Jarvis'. Per Sprache: 'Gespraechsmodus an' / 'aus'.", text_color="gray", anchor="w",
+                     justify="left", wraplength=480).pack(fill="x", padx=8)
+
         self.unterbrechen_var = ctk.BooleanVar(value=bool(cfg.get("unterbrechen", True)))
         ctk.CTkCheckBox(rahmen, text="Mit dem Aktivierungswort unterbrechen, waehrend er spricht (wie bei Alexa)",
                         variable=self.unterbrechen_var).pack(anchor="w", padx=8, pady=(8, 0))
@@ -3958,6 +4022,13 @@ class EinstellungsFenster(ctk.CTkToplevel):
         cfg["stimme"] = self.stimmen_namen.get(self.stimme_var.get(), "de-DE-FlorianMultilingualNeural")
         cfg["sprachausgabe"] = bool(self.vorlesen_var.get())
         cfg["unterbrechen"] = bool(self.unterbrechen_var.get())
+        cfg["nachfrage_zuhoeren"] = bool(self.nachfrage_var.get())
+        cfg["gespraechsmodus"] = bool(self.gespraech_var.get())
+        cfg["zuhoer_ton"] = bool(self.zuhoerton_var.get())
+        try:
+            cfg["zuhoer_sekunden"] = max(3, min(20, int(float(str(cfg.get("zuhoer_sekunden") or 7).replace(",", ".")))))
+        except ValueError:
+            cfg["zuhoer_sekunden"] = 7
         neue_pin = re.sub(r"\s", "", self.pin_feld.get())
         if self.pin_weg_var.get():
             cfg["pin_hash"] = cfg["pin_salz"] = ""
@@ -4317,6 +4388,17 @@ def selbsttest():
             assert lokaler_befehl(satz) == erwartet, f"{satz!r} -> {lokaler_befehl(satz)!r}"
 
     pruefe("Befehle Update / Neustart", befehle_test)
+
+    def gespraech_test():
+        assert ist_rueckfrage("Das Licht ist an. Soll ich es auch im Flur einschalten?")
+        assert ist_rueckfrage("Welche Playlist?")
+        assert not ist_rueckfrage("Hast du Hunger? Ich bestelle jetzt Pizza.")
+        assert not ist_rueckfrage("Das Licht ist an.") and not ist_rueckfrage("")
+        assert lokaler_befehl("Gespraechsmodus an") == "gespraech_an" and lokaler_befehl("Gespräch...")  is None
+        assert lokaler_befehl("Jarvis, Gesprächsmodus aus") == "gespraech_aus"
+        assert lokaler_befehl("Lass uns ein bisschen reden") == "gespraech_an"
+
+    pruefe("Gespraech: Rueckfragen erkennen, Gespraechsmodus", gespraech_test)
 
     def spotify_test():
         with tempfile.TemporaryDirectory() as ordner:  # nie die echte Datei anfassen

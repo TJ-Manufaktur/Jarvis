@@ -1,5 +1,12 @@
 # Änderungen
 
+## 1.5.0
+- Echtes Gespräch: Stellt Jarvis eine Rückfrage, hört er danach direkt zu – ohne „Hey Jarvis“
+- Gesprächsmodus (Einstellungen oder „Gesprächsmodus an“): nach jeder Antwort kurz weiter zuhören
+- Wartezeit einstellbar (Standard 7 Sekunden), optional leiser Ton; sagst du nichts, wartet er wieder auf „Hey Jarvis“
+- Nur nach gesprochenen Eingaben, nicht nach getippten; Nachhall der eigenen Stimme wird herausgefiltert
+- Jarvis stellt Rückfragen nur noch, wenn sie wirklich helfen
+
 ## 1.4.1
 - Flüssigere, menschlichere Aussprache: Jarvis formuliert zusammenhängende Sätze mit Kommas nur, wo die Grammatik sie verlangt
 - Keine künstlichen Pausen mehr durch Klammern, Kommas vor „und“/„oder“ und Gedankenstriche

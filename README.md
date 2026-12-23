@@ -22,6 +22,12 @@ Jarvis beendet, aktualisiert und neu gestartet. Einstellungen und Gedächtnis bl
 **Per Befehl:** „Hey Jarvis, update dich“ installiert eine neue Version sofort (ohne Rückfrage) und startet neu.
 „Such nach Updates“ bzw. „Welche Version hast du?“ schaut nur nach. „Starte neu“ startet Jarvis neu.
 
+## Gespräch statt Kommandos
+
+Stellt Jarvis eine Rückfrage („In welchem Raum?“), hört er danach direkt zu – du antwortest einfach, ohne „Hey Jarvis“.
+Im **Gesprächsmodus** („Gesprächsmodus an“ oder Einstellungen → Gespräch) hört er nach jeder Antwort ein paar Sekunden
+weiter zu. Sagst du nichts, wartet er wieder auf „Hey Jarvis“. Wartezeit und ein optionaler leiser Ton sind einstellbar.
+
 ## Mehrere Personen (Stimmprofile)
 
 Jarvis erkennt an der Stimme, wer spricht, und nutzt dann dessen **Gedächtnis, Anrede, Charakter, To-do-Liste und
