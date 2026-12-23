@@ -28,7 +28,7 @@ import customtkinter as ctk
 from tkinter import filedialog, messagebox
 
 APP_NAME = "Jarvis"
-APP_VERSION = "1.6.0"
+APP_VERSION = "1.6.1"
 
 
 def ressource(name):
@@ -4572,6 +4572,7 @@ def selbsttest():
         assert b.bild_zu_bildschirm(800, 225) == (0, 540) and b.bild_zu_bildschirm(0, 0) == (-1920, 0)
         assert b._vk("strg") == 0x11 and b._vk("F5") == 0x74 and b._vk("a") == 0x41 and b._vk("Entf") == 0x2E
         assert b.VERBOTEN.search("Start-Process cmd -Verb RunAs") and not b.VERBOTEN.search("Get-Process | Sort-Object CPU")
+        assert b._strukturen()[0] is b._strukturen()[0]
         namen = {t["function"]["name"] for t in TOOLS}
         assert {"bedienelemente", "maus", "tastatur", "befehl_ausfuehren", "dateien_verwalten"} <= namen
         with tempfile.TemporaryDirectory() as ordner:

@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.6.1
+- Behoben: Maus- und Tastatursteuerung funktionierte unter Windows nicht (Typfehler bei der Eingabe)
+
 ## 1.6.0
 - Jarvis bedient den PC wie du – ohne Adminrechte
 - Fenster anordnen: verschieben, Größe ändern, links/rechts andocken, Viertel, Mitte, auf einen anderen Monitor

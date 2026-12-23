@@ -156,7 +156,13 @@ def fenster_anordnen(hwnd, aktion, x=None, y=None, breite=None, hoehe=None, moni
 
 # ================================================================ Maus und Tastatur (SendInput)
 
+_STRUKTUREN = []
+
+
 def _strukturen():
+    """Die ctypes-Strukturen nur einmal anlegen - sonst passen die Typen bei SendInput nicht zusammen."""
+    if _STRUKTUREN:
+        return _STRUKTUREN[0]
     from ctypes import wintypes
 
     class MOUSEINPUT(ctypes.Structure):
@@ -176,7 +182,8 @@ def _strukturen():
     class INPUT(ctypes.Structure):
         _fields_ = [("type", wintypes.DWORD), ("u", _U)]
 
-    return INPUT, MOUSEINPUT, KEYBDINPUT
+    _STRUKTUREN.append((INPUT, MOUSEINPUT, KEYBDINPUT))
+    return _STRUKTUREN[0]
 
 
 def _senden(*eingaben):
