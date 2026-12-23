@@ -133,7 +133,23 @@ jobs:
             $section = (Get-Content CHANGELOG.md -Raw) -split "(?m)^## " | Where-Object { $_ -match "^\[?$([regex]::Escape($v))" } | Select-Object -First 1
             if ($section) { $notes = ($section -replace "^[^\n]*\n", "").Trim() }
           }
-          gh release create "v$v" release\* --repo "${{ steps.ver.outputs.ziel }}" --title "Jarvis $v" --notes "$notes"
+          $ziel = "${{ steps.ver.outputs.ziel }}"
+          if ("${{ steps.ver.outputs.privat }}" -eq "true") {
+            # Leeres Update-Projekt: erst eine README anlegen, sonst kann GitHub keine Version veröffentlichen
+            gh api "repos/$ziel/commits?per_page=1" 2>$null | Out-Null
+            if ($LASTEXITCODE -ne 0) {
+              $inhalt = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("# Jarvis-Updates`n`nHier liegen nur die fertigen Jarvis-Versionen. Zugang nur mit persoenlichem Code.`n"))
+              gh api -X PUT "repos/$ziel/contents/README.md" -f message="Update-Projekt eingerichtet" -f content=$inhalt | Out-Null
+              if ($LASTEXITCODE -ne 0) { throw "README im Update-Projekt konnte nicht angelegt werden" }
+            }
+            # hängengebliebene Entwürfe dieser Version entfernen
+            $filter = '.[] | select(.draft and .tag_name == "v' + $v + '") | .id'
+            foreach ($id in (gh api "repos/$ziel/releases?per_page=50" -q $filter)) {
+              if ($id) { gh api -X DELETE "repos/$ziel/releases/$id" | Out-Null; Write-Host "Alten Entwurf $id entfernt" }
+            }
+            $global:LASTEXITCODE = 0
+          }
+          gh release create "v$v" release\* --repo "$ziel" --title "Jarvis $v" --notes "$notes"
 
   # Prüft das veröffentlichte Release so, wie du es bekommst:
   # Installer von GitHub laden, still installieren, installierte .exe testen, Update-Erkennung testen.
