@@ -18,6 +18,9 @@ Persönlicher KI-Desktop-Assistent für Windows (nur privater Gebrauch). Sprache
 - `alltag.py` – Timer/Wecker/Erinnerungen (`Planer`), Wetter (Open-Meteo), Nachrichten (RSS), Listen, PC-Steuerung, Systemstatus, Dolmetscher-Hilfen; `alltag_test.py` testet ohne Internet.
 - `stimmprofile.py` – Sprechererkennung (CAM++ über sherpa-onnx, Modell in `modelle/`), Profile mit persönlichen Einstellungen (`PERSOENLICHE_EINSTELLUNGEN`). Einstellungen immer über `config_speichern(cfg)` speichern (beachtet das aktive Profil), Gedächtnis über `gedaechtnis_laden(profil)`.
 - `chatgpt_abo.py` – KI-Anbieter „ChatGPT über das Plus/Pro-Abo“ über OpenAIs offizielles „Sign in with ChatGPT“ (Responses API, stream=true, store=false); `chatgpt_test.py` simuliert Anmeldung und API. Hintergrund-Nutzung nur mit Zustimmung (`chatgpt_hintergrund`).
+- `bedienen.py` – PC bedienen ohne Adminrechte: Fenster anordnen (Monitore, andocken), Maus/Tastatur per SendInput,
+  Bedienelemente per UI Automation (`uiautomation`, optional), PowerShell-Befehle, Dateien (Loeschen in den Papierkorb).
+  Notbremse `BEDIEN_STOPP` (Esc, Stopp, Maus in der linken oberen Ecke). Ausfuehrung in `Assistent.bedienen`.
 - `spotify.py` – Spotify-Steuerung (Web API, PKCE-Anmeldung, App starten, Abspielen mit Erfolgskontrolle, lokale Musikbefehle); `spotify_test.py` simuliert die Spotify-API für den Selbsttest.
 - `updater.py` – Update über GitHub-Releases. `selbstausbau.py` – dieser Selbst-Ausbau. Nicht ohne Auftrag ändern.
 - `installer/`, `.github/workflows/release.yml` – Installer und Release-Bau. Nicht ohne Auftrag ändern.

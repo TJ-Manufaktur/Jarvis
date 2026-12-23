@@ -1,5 +1,16 @@
 # Änderungen
 
+## 1.6.0
+- Jarvis bedient den PC wie du – ohne Adminrechte
+- Fenster anordnen: verschieben, Größe ändern, links/rechts andocken, Viertel, Mitte, auf einen anderen Monitor
+- Programme bedienen über die Windows-Bedienungshilfe: Knöpfe, Felder, Menüs und Links erkennen, klicken, ausfüllen, auslesen
+- Maus (klicken, ziehen, scrollen) und Tastatur (Text mit Umlauten, Tastenkürzel)
+- PowerShell-Befehle als normaler Nutzer (jeder Befehl wird vorher bestätigt) und Dateien kopieren, verschieben, umbenennen, löschen (Papierkorb)
+- Mehr Arbeitsschritte pro Auftrag, ältere Bildschirmfotos werden aus dem Verlauf entfernt
+- Notbremse: Maus in die obere linke Bildschirmecke, Esc oder „Stopp“
+- Vor Senden, Kaufen, Veröffentlichen oder Löschen fragt Jarvis nach; Passwörter tippt er nie
+- Behoben: Absturz der Fehlermeldung, wenn die Update-Prüfung scheiterte
+
 ## 1.5.0
 - Echtes Gespräch: Stellt Jarvis eine Rückfrage, hört er danach direkt zu – ohne „Hey Jarvis“
 - Gesprächsmodus (Einstellungen oder „Gesprächsmodus an“): nach jeder Antwort kurz weiter zuhören

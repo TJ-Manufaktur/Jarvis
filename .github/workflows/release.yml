@@ -57,7 +57,7 @@ jobs:
             --collect-all pvporcupine --collect-all edge_tts --collect-all speech_recognition `
             --hidden-import pyttsx3.drivers --hidden-import pyttsx3.drivers.sapi5 `
             --hidden-import pystray._win32 --hidden-import psutil --hidden-import updater --hidden-import selbstausbau --hidden-import persoenlichkeit --hidden-import spotify --hidden-import spotify_test --collect-all pycaw --hidden-import comtypes.stream `
-            --hidden-import alltag --hidden-import alltag_test --hidden-import stimmprofile --collect-all sherpa_onnx --hidden-import chatgpt_abo --hidden-import chatgpt_test `
+            --hidden-import alltag --hidden-import alltag_test --hidden-import stimmprofile --collect-all sherpa_onnx --hidden-import chatgpt_abo --hidden-import chatgpt_test --hidden-import bedienen --collect-all uiautomation `
             assistent.py
 
       - name: Selbsttest der fertigen .exe

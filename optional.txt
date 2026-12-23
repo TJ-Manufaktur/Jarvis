@@ -6,3 +6,4 @@ psutil
 pystray
 pycaw
 sherpa-onnx
+uiautomation

@@ -28,6 +28,17 @@ Stellt Jarvis eine Rückfrage („In welchem Raum?“), hört er danach direkt z
 Im **Gesprächsmodus** („Gesprächsmodus an“ oder Einstellungen → Gespräch) hört er nach jeder Antwort ein paar Sekunden
 weiter zu. Sagst du nichts, wartet er wieder auf „Hey Jarvis“. Wartezeit und ein optionaler leiser Ton sind einstellbar.
 
+## PC bedienen
+Jarvis kann deinen PC bedienen wie du selbst – ohne Adminrechte. Zum Beispiel:
+- „Schieb Chrome auf den zweiten Monitor“, „Spotify links, Outlook rechts“, „Mach das Fenster 1200 mal 800“
+- „Öffne den Editor und schreib eine Einkaufsliste“, „Klick im Explorer auf Downloads“
+- „Verschieb alle PDFs aus Downloads in Dokumente/Rechnungen“, „Wie viel Speicher ist frei?“
+
+Er schaut sich das Fenster an (Bedienungshilfe oder Bildschirmfoto), handelt und prüft das Ergebnis.
+PowerShell-Befehle und Löschen bestätigst du vorher, gelöscht wird in den Papierkorb. Vor Senden, Kaufen
+oder Veröffentlichen fragt er nach, Passwörter tippt er nie.
+**Notbremse:** Maus in die obere linke Bildschirmecke schieben, Esc drücken oder „Stopp“ sagen.
+
 ## Mehrere Personen (Stimmprofile)
 
 Jarvis erkennt an der Stimme, wer spricht, und nutzt dann dessen **Gedächtnis, Anrede, Charakter, To-do-Liste und
