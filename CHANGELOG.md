@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.8.1
+- Release-Test angepasst: prüft im privaten Projekt das Setup mit Zugangscode
+
 ## 1.8.0
 - Verteilung nur auf Einladung: Updates können aus einem privaten GitHub-Projekt kommen, jede Person bekommt einen eigenen Zugangscode
 - Setup fragt bei der Erstinstallation nach dem Code und prüft ihn, Updates laufen danach ohne Nachfrage

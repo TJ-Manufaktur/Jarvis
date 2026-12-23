@@ -148,7 +148,16 @@ jobs:
       GH_TOKEN: ${{ secrets.UPDATES_TOKEN || secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v5
+      - name: Ist das Projekt öffentlich?
+        run: |
+          $privat = gh api "repos/${{ github.repository }}" -q .private
+          $oeffentlich = if ($privat -eq "true") { "false" } else { "true" }
+          "OEFFENTLICH=$oeffentlich" >> $env:GITHUB_ENV
+          Write-Host "Projekt öffentlich: $oeffentlich"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Installer von GitHub laden und still installieren
+        if: env.UPDATES_TOKEN != '' || env.OEFFENTLICH == 'true'
         run: |
           $argumente = @("/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/LOG=$env:TEMP\setup.log")
           if ($env:UPDATES_TOKEN) {
@@ -167,13 +176,6 @@ jobs:
           if ($env:UPDATES_TOKEN -and -not (Test-Path "$env:LOCALAPPDATA\Jarvis\zugangscode.txt")) { throw "Zugangscode wurde nicht gespeichert" }
           if (-not (Test-Path "$env:USERPROFILE\Desktop\Jarvis.lnk") -and -not (Test-Path "$env:PUBLIC\Desktop\Jarvis.lnk")) { Write-Host "Hinweis: Desktop-Verknüpfung im Testlauf nicht gefunden" }
           Get-Process Jarvis -ErrorAction SilentlyContinue | Stop-Process -Force
-      - name: Installierte Version testen
-        run: |
-          $exe = "$env:LOCALAPPDATA\Programs\Jarvis\Jarvis.exe"
-          $p = Start-Process $exe -ArgumentList "--selftest" -PassThru
-          if (-not $p.WaitForExit(300000)) { throw "Selbsttest hängt" }
-          Get-Content "$env:TEMP\jarvis_selftest.txt"
-          if ($p.ExitCode -ne 0) { throw "Selbsttest der installierten Version fehlgeschlagen" }
       - uses: actions/download-artifact@v4
         if: env.UPDATES_TOKEN == ''
         continue-on-error: true
@@ -195,6 +197,13 @@ jobs:
           if ($p.ExitCode -ne 0 -or -not (Test-Path $datei) -or -not (Test-Path "$env:LOCALAPPDATA\Programs\Jarvis\Jarvis.exe")) { throw "Setup mit Zugangscode fehlgeschlagen (Code $($p.ExitCode))" }
           Get-Process Jarvis -ErrorAction SilentlyContinue | Stop-Process -Force
           Write-Host "Setup mit Zugangscode ok"
+      - name: Installierte Version testen
+        run: |
+          $exe = "$env:LOCALAPPDATA\Programs\Jarvis\Jarvis.exe"
+          $p = Start-Process $exe -ArgumentList "--selftest" -PassThru
+          if (-not $p.WaitForExit(300000)) { throw "Selbsttest hängt" }
+          Get-Content "$env:TEMP\jarvis_selftest.txt"
+          if ($p.ExitCode -ne 0) { throw "Selbsttest der installierten Version fehlgeschlagen" }
       - name: Download mit Zugangscode testen (Setup-Skript, Windows PowerShell 5.1)
         run: |
           $repo = if ($env:UPDATES_TOKEN) { $env:UPDATES_REPO } else { "${{ github.repository }}" }
@@ -216,11 +225,11 @@ jobs:
       - name: Update-Erkennung testen
         run: |
           pip install -q requests
-          if (-not $env:UPDATES_TOKEN) {
+          if (-not $env:UPDATES_TOKEN -and $env:OEFFENTLICH -eq "true") {
             python -c "import updater as u; r=u.check('0.0.1'); print(r['latest'], r['available'], r['setup_url']); assert r['available'] and r['setup_url']; assert not u.check(r['latest'])['available']; print('Update-Erkennung oeffentlich ok')"
             python -c "import updater as u; p=u.download_setup(u.check('0.0.1')); print('Download + Prüfsumme ok:', p)"
-            $env:JARVIS_UPDATE_REPO = "${{ github.repository }}"
           }
+          if (-not $env:UPDATES_TOKEN) { $env:JARVIS_UPDATE_REPO = "${{ github.repository }}" }
           New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\Jarvis" | Out-Null
           $env:GH_TOKEN | Out-File -Encoding ascii -NoNewline "$env:LOCALAPPDATA\Jarvis\zugangscode.txt"
           python -c "import updater as u; r=u.check('0.0.1'); assert r.get('privat') and r['available'], r; p=u.download_setup(r); print('Update mit Zugangscode ok:', r['latest'], p)"
