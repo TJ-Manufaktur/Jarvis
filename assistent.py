@@ -28,7 +28,7 @@ import customtkinter as ctk
 from tkinter import filedialog, messagebox
 
 APP_NAME = "Jarvis"
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.3.1"
 
 
 def ressource(name):
@@ -4076,10 +4076,7 @@ class SpotifyFenster(ctk.CTkToplevel):
 
         def arbeiten():
             try:
-                geraete = client.geraete()
-                namen = ", ".join(f"{g['name']} ({g['type']}{', aktiv' if g.get('is_active') else ''})" for g in geraete)
-                text = ("Verbindung ok. Geraete: " + namen) if geraete else \
-                    "Verbindung ok, aber gerade ist keine Spotify-App offen. Beim ersten 'Spiel ...' startet Jarvis sie selbst."
+                text = client.selbsttest()      # prueft Geraete UND eine echte Suche
             except Exception as e:
                 text = f"Test fehlgeschlagen: {e}"
             self._spaeter_zeigen(text)

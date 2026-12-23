@@ -1,5 +1,10 @@
 # Änderungen
 
+## 1.3.1
+- Spotify: Suche ohne den veralteten Parameter market=from_token (Ursache für „fehlende Berechtigung“); lehnt Spotify Zusatzangaben ab, sucht Jarvis automatisch einfacher
+- Spotify: klare Meldung mit Anleitung, falls wirklich eine Berechtigung fehlt oder das Konto in der Entwickler-App nicht eingetragen ist
+- Spotify-Test prüft jetzt auch die Suche (nicht nur die Geräte); Spotifys genaue Fehlermeldung landet im Fehlerprotokoll
+
 ## 1.3.0
 - Stimmprofile: Jarvis erkennt an der Stimme, wer spricht, und nutzt dessen Gedächtnis, Anrede, Charakter, To-do-Liste und Wetter-Ort; Gast-Profil für unbekannte Stimmen; „Ich bin's, Name“; Profil-Auswahl im Hauptfenster
 - Timer, Wecker (auch täglich/werktags, Schlummern) und Erinnerungen – überstehen Neustarts, klingeln bis „Stopp“

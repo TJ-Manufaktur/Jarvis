@@ -34,6 +34,8 @@ class FalschesSpotify:
         self.is_playing = False
         self.lautstaerke = 60
         self.token_gueltig = True
+        self.suche_streng = False
+        self.suche_scope_fehlt = False
         self.protokoll = []
 
     # requests.Session-Schnittstelle
@@ -56,6 +58,12 @@ class FalschesSpotify:
         if pfad == "/me/player/devices":
             return _Antwort(200, {"devices": geraete})
         if pfad == "/search":
+            if "market" in (params or {}):
+                return _Antwort(403, {"error": {"status": 403, "message": "market from_token not allowed"}})
+            if self.suche_streng and "best_match" in (params or {}):
+                return _Antwort(403, {"error": {"status": 403, "message": "Forbidden"}})
+            if self.suche_scope_fehlt:
+                return _Antwort(403, {"error": {"status": 403, "message": "Insufficient client scope"}})
             return _Antwort(200, {"best_match": {"items": [{"type": "track", "name": "Highway to Hell", "uri": "spotify:track:hth",
                                                              "track_number": 1, "artists": [{"name": "AC/DC"}],
                                                              "album": {"uri": "spotify:album:hth"}}]},
@@ -131,6 +139,21 @@ def pruefen():
         assert server.spielt == {"context_uri": "spotify:playlist:auto"}
         assert s.spielen("", "lieblingssongs") == "Spiele deine Lieblingssongs."
         assert server.spielt == {"uris": ["spotify:track:fav1", "spotify:track:fav2"]}
+
+        # 4b) Spotify lehnt Zusatzparameter der Suche ab -> automatisch einfacher suchen
+        server.suche_streng = True
+        assert s.spielen("Highway to Hell von AC/DC", "titel") == "Spiele Highway to Hell von AC/DC."
+        server.suche_streng = False
+        # 4c) wirklich fehlende Berechtigung -> klare Anleitung zum Neu-Verbinden
+        server.suche_scope_fehlt = True
+        try:
+            s.spielen("Highway to Hell", "titel")
+            raise AssertionError("Berechtigungsfehler erwartet")
+        except spotify.SpotifyFehler as e:
+            assert "Berechtigung" in str(e) and "Mit Spotify verbinden" in str(e), str(e)
+        server.suche_scope_fehlt = False
+        # 4d) Test-Knopf prueft auch die Suche
+        assert s.selbsttest().startswith("Alles in Ordnung") and "Suche ok" in s.selbsttest()
 
         # 5) ohne Premium: verstaendliche Meldung
         server2 = FalschesSpotify(premium=False)

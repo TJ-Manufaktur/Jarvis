@@ -31,7 +31,11 @@ KONTO = "https://accounts.spotify.com"
 PORT = 8766
 REDIRECT_URI = f"http://127.0.0.1:{PORT}/callback"   # genau so im Spotify-Dashboard eintragen
 SCOPES = ("user-read-playback-state user-modify-playback-state user-read-currently-playing "
-          "user-library-read playlist-read-private playlist-read-collaborative")
+          "user-library-read playlist-read-private playlist-read-collaborative user-read-private")
+# ohne diese geht die Steuerung nicht (user-read-private ist nur eine Absicherung fuer die Suche)
+NOETIGE_SCOPES = ("user-read-playback-state", "user-modify-playback-state", "user-library-read", "playlist-read-private")
+NEU_VERBINDEN = ("Bitte in Jarvis unter Einstellungen > Spotify einrichten auf 'Trennen' und dann auf "
+                 "'Mit Spotify verbinden' klicken, damit Spotify die noetigen Berechtigungen erteilt.")
 
 
 class SpotifyFehler(Exception):
@@ -76,6 +80,13 @@ class Spotify:
     @property
     def verbunden(self):
         return bool(self._token.get("refresh_token"))
+
+    def fehlende_berechtigungen(self):
+        """Berechtigungen (Scopes), die beim Verbinden nicht erteilt wurden. Leer, wenn unbekannt oder alles da."""
+        erteilt = (self._token.get("scope") or "").split()
+        if not erteilt:
+            return []
+        return [s for s in NOETIGE_SCOPES if s not in erteilt]
 
     def abmelden(self):
         self._token = {}
@@ -190,10 +201,13 @@ class Spotify:
     @staticmethod
     def _grund(r):
         try:
-            fehler = r.json().get("error", {})
-            return (fehler.get("reason") or "") + " " + (fehler.get("message") or "")
+            daten = r.json()
+            fehler = daten.get("error", {})
+            if isinstance(fehler, str):          # Fehlerformat der Anmelde-Schnittstelle
+                return f"{fehler} {daten.get('error_description', '')}".strip()
+            return ((fehler.get("reason") or "") + " " + (fehler.get("message") or "")).strip()
         except Exception:
-            return r.text[:200] if hasattr(r, "text") else ""
+            return (getattr(r, "text", "") or "")[:200]
 
     def _pruefen(self, r, was="Spotify"):
         if r.status_code in (200, 201, 202, 204):
@@ -203,6 +217,12 @@ class Spotify:
             raise SpotifyFehler("Spotify erlaubt das Steuern der Wiedergabe nur mit einem Premium-Konto.")
         if r.status_code == 404 and "NO_ACTIVE_DEVICE" in grund.upper():
             raise KeinGeraet()
+        print(f"Spotify-Fehler bei {was}: HTTP {r.status_code} {grund}")     # landet im Fehlerprotokoll
+        if r.status_code == 403 and "scope" in grund.lower():
+            raise SpotifyFehler(f"Spotify sagt, fuer {was} fehlt eine Berechtigung ({grund}). {NEU_VERBINDEN}")
+        if r.status_code == 403 and ("not registered" in grund.lower() or "user may not" in grund.lower()):
+            raise SpotifyFehler("Spotify kennt dein Konto fuer diese Entwickler-App nicht. Im Spotify-Dashboard bei der App unter "
+                                "'User Management' dein Spotify-Konto (E-Mail) eintragen oder die App mit genau diesem Konto anlegen.")
         raise SpotifyFehler(f"{was} hat einen Fehler gemeldet ({r.status_code}). {grund.strip()}".strip())
 
     def geraete(self):
@@ -246,9 +266,26 @@ class Spotify:
     # ------------------------------------------------------------ Suchen
 
     def _suchen(self, text, typen):
-        r = self._pruefen(self._api("GET", "/search", params={
-            "q": text, "type": ",".join(typen), "limit": 5, "market": "from_token", "best_match": "true"}), "Suche")
-        return r.json()
+        # Das Land kommt bei angemeldeten Nutzern automatisch aus dem Konto - kein market-Parameter noetig.
+        r = self._api("GET", "/search", params={"q": text, "type": ",".join(typen), "limit": 5, "best_match": "true"})
+        if r.status_code in (400, 403):
+            # Ausweichweg: nur die einfachsten Angaben (falls Spotify einzelne Zusatzparameter ablehnt)
+            print(f"Spotify-Suche abgelehnt (HTTP {r.status_code} {self._grund(r)}) - versuche es einfacher.")
+            r = self._api("GET", "/search", params={"q": text, "type": ",".join(typen), "limit": 5})
+        return self._pruefen(r, "die Suche").json()
+
+    def selbsttest(self):
+        """Fuer den Knopf 'Testen': Geraete UND eine echte Suche, wie beim Abspielen. Gibt einen Satz zurueck."""
+        teile = []
+        fehlt = self.fehlende_berechtigungen()
+        if fehlt:
+            return f"Es fehlen Berechtigungen ({', '.join(fehlt)}). {NEU_VERBINDEN}"
+        geraete = self.geraete()
+        teile.append(("Geraete: " + ", ".join(f"{g['name']} ({g['type']})" for g in geraete)) if geraete else
+                     "Gerade ist keine Spotify-App offen - beim ersten 'Spiel ...' startet Jarvis sie selbst.")
+        ziel = self.ziel_finden("Highway to Hell von AC/DC", "titel")
+        teile.append(f"Suche ok (gefunden: {ziel['name']}).")
+        return "Alles in Ordnung. " + " ".join(teile)
 
     def _eigene_playlist(self, name):
         r = self._pruefen(self._api("GET", "/me/playlists", params={"limit": 50}), "Playlists")
