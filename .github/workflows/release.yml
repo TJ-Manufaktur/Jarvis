@@ -45,16 +45,19 @@ jobs:
           pip install -r requirements.txt -r optional.txt pyinstaller
           # Modell für das Aktivierungswort "Hey Jarvis" gleich mit einpacken
           python -c "import openwakeword.utils as u; u.download_models(['hey_jarvis'])"
+          # Stimm-Modell fuer die Stimmprofile (wer spricht?) mitliefern - mit Pruefsumme
+          python -c "import stimmprofile as s; s.modell_sicherstellen([], 'modelle'); print('Stimm-Modell ok')"
 
       - name: Programm bauen (PyInstaller)
         if: steps.ver.outputs.exists == 'false'
         run: |
           pyinstaller --noconfirm --clean --windowed --name Jarvis --icon icon.ico `
-            --add-data "wallpaper;wallpaper" --add-data "icon.ico;." `
+            --add-data "wallpaper;wallpaper" --add-data "icon.ico;." --add-data "modelle;modelle" `
             --collect-data customtkinter --collect-all openwakeword --collect-all onnxruntime `
             --collect-all pvporcupine --collect-all edge_tts --collect-all speech_recognition `
             --hidden-import pyttsx3.drivers --hidden-import pyttsx3.drivers.sapi5 `
             --hidden-import pystray._win32 --hidden-import psutil --hidden-import updater --hidden-import selbstausbau --hidden-import persoenlichkeit --hidden-import spotify --hidden-import spotify_test --collect-all pycaw --hidden-import comtypes.stream `
+            --hidden-import alltag --hidden-import alltag_test --hidden-import stimmprofile --collect-all sherpa_onnx `
             assistent.py
 
       - name: Selbsttest der fertigen .exe

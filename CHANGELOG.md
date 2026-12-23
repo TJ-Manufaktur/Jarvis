@@ -1,5 +1,17 @@
 # Änderungen
 
+## 1.3.0
+- Stimmprofile: Jarvis erkennt an der Stimme, wer spricht, und nutzt dessen Gedächtnis, Anrede, Charakter, To-do-Liste und Wetter-Ort; Gast-Profil für unbekannte Stimmen; „Ich bin's, Name“; Profil-Auswahl im Hauptfenster
+- Timer, Wecker (auch täglich/werktags, Schlummern) und Erinnerungen – überstehen Neustarts, klingeln bis „Stopp“
+- Wetter (Open-Meteo), Nachrichten (Tagesschau, heise), Morgen-Briefing und Tagesabschluss
+- Einkaufsliste (gemeinsam), To-do-Liste und Notizen (pro Person)
+- PC-Steuerung: Lautstärke, Helligkeit, Sperren, Energiesparen, Herunterfahren/Neustarten mit Rückfrage; Systemstatus; Zwischenablage
+- Dolmetscher-Modus mit Sprachausgabe in der Zielsprache
+- Jarvis merkt sich pro Person, worum es im letzten Gespräch ging
+- Begrüßung beim Heimkommen über Home Assistant
+- Sprach-PIN für Haustürschloss, Alarmanlage und Garagentor (bleibt lokal)
+- Hauptfenster etwas breiter, damit der Schalter „Lauschen“ wieder lesbar ist
+
 ## 1.2.1
 - Mikrofon einstellbar (Einstellungen → Mikrofon): Empfindlichkeit für „Hey Jarvis“, Empfindlichkeit der Spracherkennung und Verstärkung für leise Mikrofone
 - Neuer Mikrofontest mit Live-Pegel, Sprach-Schwelle und Anzeige, wie sicher „Hey Jarvis“ erkannt wird – Regler wirken sofort

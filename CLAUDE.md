@@ -15,6 +15,8 @@ Persönlicher KI-Desktop-Assistent für Windows (nur privater Gebrauch). Sprache
   - HUD-Wallpaper: `hud_setzen(...)`, lokale Schnittstelle `127.0.0.1:8765/status`, Seite in `wallpaper/`.
   - `selbsttest()` – wird beim Bauen auf GitHub ausgeführt; muss "BESTANDEN" ergeben.
 - `persoenlichkeit.py` – Charaktere (`CHARAKTERE`), Regler-Texte, Gedächtnis (Fakten mit Kategorie) und automatisches Lernen.
+- `alltag.py` – Timer/Wecker/Erinnerungen (`Planer`), Wetter (Open-Meteo), Nachrichten (RSS), Listen, PC-Steuerung, Systemstatus, Dolmetscher-Hilfen; `alltag_test.py` testet ohne Internet.
+- `stimmprofile.py` – Sprechererkennung (CAM++ über sherpa-onnx, Modell in `modelle/`), Profile mit persönlichen Einstellungen (`PERSOENLICHE_EINSTELLUNGEN`). Einstellungen immer über `config_speichern(cfg)` speichern (beachtet das aktive Profil), Gedächtnis über `gedaechtnis_laden(profil)`.
 - `spotify.py` – Spotify-Steuerung (Web API, PKCE-Anmeldung, App starten, Abspielen mit Erfolgskontrolle, lokale Musikbefehle); `spotify_test.py` simuliert die Spotify-API für den Selbsttest.
 - `updater.py` – Update über GitHub-Releases. `selbstausbau.py` – dieser Selbst-Ausbau. Nicht ohne Auftrag ändern.
 - `installer/`, `.github/workflows/release.yml` – Installer und Release-Bau. Nicht ohne Auftrag ändern.

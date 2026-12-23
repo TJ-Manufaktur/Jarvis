@@ -5,3 +5,4 @@ pvporcupine
 psutil
 pystray
 pycaw
+sherpa-onnx

@@ -195,21 +195,27 @@ LERN_SYSTEM = (
     "ausser der Nutzer hat ausdruecklich gesagt, dass es gemerkt werden soll. Nichts, was schon bekannt ist.\n"
     "Schreibe jeden Fakt als kurzen deutschen Satz in der dritten Person ('Arbeitet als ...', 'Mag ...'). Hoechstens 5.\n"
     f"Kategorien: {', '.join(KATEGORIEN)}.\n"
-    'Antworte NUR mit JSON: {"fakten": [{"fakt": "...", "kategorie": "..."}]} - oder {"fakten": []}, wenn es nichts Neues gibt.'
+    "Schreibe ausserdem eine kurze Zusammenfassung des GESAMTEN bisherigen Gespraechs (bisherige Zusammenfassung plus neuer "
+    "Ausschnitt) in hoechstens drei Saetzen: worum ging es, was wurde erledigt, was ist offen. Sachlich, ohne Gesundheits- oder "
+    "Finanzdetails.\n"
+    'Antworte NUR mit JSON: {"fakten": [{"fakt": "...", "kategorie": "..."}], "zusammenfassung": "..."} - '
+    '"fakten" ist leer, wenn es nichts Neues gibt.'
 )
 
 
-def lern_nachrichten(verlauf, bekannte):
-    """verlauf: Liste von (rolle, text). Ergibt Nachrichten fuer die KI."""
+def lern_nachrichten(verlauf, bekannte, zusammenfassung="", name=""):
+    """verlauf: Liste von (rolle, text). Ergibt Nachrichten fuer die KI. name: Person, fuer die gelernt wird."""
     zeilen = []
     for rolle, text in verlauf[-16:]:
         text = re.sub(r"\s+", " ", text or "").strip()
         if text:
             zeilen.append(("NUTZER: " if rolle == "user" else "ASSISTENT: ") + text[:800])
     return [
-        {"role": "system", "content": LERN_SYSTEM},
+        {"role": "system", "content": LERN_SYSTEM + (f"\nDer Nutzer in diesem Ausschnitt heisst {name}. Lerne nur, was {name} "
+                                                     "ueber sich selbst sagt - nichts ueber andere Haushaltsmitglieder." if name else "")},
         {"role": "user", "content": "Bereits bekannt:\n" + als_prompt_text(bekannte, 200) +
-                                    "\n\nGespraechsausschnitt:\n" + "\n".join(zeilen)},
+                                    "\n\nBisherige Zusammenfassung dieses Gespraechs:\n" + (zusammenfassung or "(neues Gespraech)") +
+                                    "\n\nNeuer Gespraechsausschnitt:\n" + "\n".join(zeilen)},
     ]
 
 
@@ -227,3 +233,14 @@ def lern_antwort_lesen(text):
         if isinstance(e, dict) and isinstance(e.get("fakt"), str) and e["fakt"].strip():
             ergebnis.append((e["fakt"].strip(), e.get("kategorie") if e.get("kategorie") in KATEGORIEN else "Sonstiges"))
     return ergebnis
+
+
+def zusammenfassung_lesen(text):
+    m = re.search(r"\{.*\}", text or "", flags=re.S)
+    if not m:
+        return ""
+    try:
+        z = json.loads(m.group(0)).get("zusammenfassung") or ""
+    except (json.JSONDecodeError, AttributeError):
+        return ""
+    return re.sub(r"\s+", " ", z).strip()[:600] if isinstance(z, str) else ""

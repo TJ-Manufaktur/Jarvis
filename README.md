@@ -22,6 +22,34 @@ Jarvis beendet, aktualisiert und neu gestartet. Einstellungen und Gedächtnis bl
 **Per Befehl:** „Hey Jarvis, update dich“ installiert eine neue Version sofort (ohne Rückfrage) und startet neu.
 „Such nach Updates“ bzw. „Welche Version hast du?“ schaut nur nach. „Starte neu“ startet Jarvis neu.
 
+## Mehrere Personen (Stimmprofile)
+
+Jarvis erkennt an der Stimme, wer spricht, und nutzt dann dessen **Gedächtnis, Anrede, Charakter, To-do-Liste und
+Wetter-Ort**. Einrichten: Einstellungen → **Stimmprofile** → Person anlegen (mit Einverständnis) → **Stimme anlernen**
+(5 Sätze vorlesen). Danach schaltet Jarvis nach „Hey Jarvis“ automatisch um. Bei kurzen Befehlen („Pause“) oder
+unsicherer Erkennung bleibt das aktuelle Profil; unbekannte Stimmen gelten als **Gast** (kein Zugriff auf persönliche
+Daten). Umschalten geht auch mit „Ich bin's, Lisa“ oder über die Auswahl im Hauptfenster.
+Gespeichert wird nur ein Stimmabdruck (Zahlen, keine Aufnahme), nur lokal. **Kein Sicherheitsschloss** – dafür gibt
+es die Sprach-PIN.
+
+## Alltag
+
+- **Timer, Wecker, Erinnerungen**: „Timer 10 Minuten“, „Weck mich um 6:30 werktags“, „Erinnere mich in 20 Minuten an
+  die Wäsche“, „Erinnere mich morgen um 15 Uhr an den Zahnarzt“. Klingelt, bis du „Stopp“ / „Hey Jarvis“ sagst,
+  „Schlummern“ verschiebt den Wecker um 9 Minuten. Verpasste Erinnerungen meldet Jarvis beim nächsten Start.
+- **Wetter** (Wetter-Ort in den Einstellungen), **Nachrichten** (Tagesschau, heise), **Morgen-Briefing**
+  („Guten Morgen“ / „Was steht heute an?“) und **Tagesabschluss** („Was steht morgen an?“).
+- **Listen**: Einkaufsliste (gemeinsam), To-do-Liste und Notizen (pro Person).
+- **PC**: Lautstärke, Helligkeit (nur Laptop-Bildschirme), Sperren, Energiesparmodus, Herunterfahren/Neustarten
+  (mit Rückfrage, „Abbrechen“ möglich), Systemstatus (CPU, RAM, Speicher, Akku; Temperaturen mit LibreHardwareMonitor),
+  Zwischenablage („Übersetz, was ich kopiert habe“).
+- **Dolmetscher**: „Starte den Dolmetscher für Türkisch“ – Jarvis übersetzt jeden Satz in beide Richtungen und spricht
+  ihn aus, bis „Dolmetscher beenden“.
+- **Letztes Gespräch**: Jarvis merkt sich pro Person kurz, worum es zuletzt ging („Wo waren wir stehen geblieben?“).
+- **Willkommen zu Hause**: Mit einer Home-Assistant-Person je Profil (Einstellungen) begrüßt dich Jarvis beim Heimkommen.
+- **Sprach-PIN** (Einstellungen): Vor Aufschließen, Alarm-Entschärfen und Garagentor-Öffnen fragt Jarvis nach der PIN –
+  sprechen oder tippen; sie wird nur lokal geprüft und nie an die KI geschickt. Drei Fehlversuche sperren 5 Minuten.
+
 ## Mikrofon einstellen
 
 Einstellungen → **Mikrofon**: *Empfindlichkeit „Hey Jarvis“* (reagiert er nicht → erhöhen, springt er ohne Grund an →
