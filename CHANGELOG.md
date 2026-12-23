@@ -1,5 +1,14 @@
 # Änderungen
 
+## 1.7.0
+- Selbst-Ausbau neu: Jarvis lernt neue Fähigkeiten als lokale Skills im Installationsordner unter Skills
+- Grundfunktionen kommen nur noch von GitHub, selbst gebaute Skills werden nie hochgeladen
+- Skills baut die eingestellte KI (Claude, ChatGPT oder Gemini), ohne Git und Claude Code
+- Jeder Skill wird im eigenen Prozess getestet, Fehler werden bis zu zweimal repariert, aktiv erst nach deiner Prüfung
+- Skills-Menü: Schalter zum vorübergehenden Ausschalten, Löschen (Papierkorb), Ordner öffnen; auch per Sprache
+- Vorhandene Skills lassen sich ändern, die vorige Version wird gesichert
+- Skills bleiben bei Updates erhalten; defekte Skills werden angezeigt, legen Jarvis aber nicht lahm
+
 ## 1.6.1
 - Behoben: Maus- und Tastatursteuerung funktionierte unter Windows nicht (Typfehler bei der Eingabe)
 

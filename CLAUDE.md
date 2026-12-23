@@ -22,7 +22,11 @@ Persönlicher KI-Desktop-Assistent für Windows (nur privater Gebrauch). Sprache
   Bedienelemente per UI Automation (`uiautomation`, optional), PowerShell-Befehle, Dateien (Loeschen in den Papierkorb).
   Notbremse `BEDIEN_STOPP` (Esc, Stopp, Maus in der linken oberen Ecke). Ausfuehrung in `Assistent.bedienen`.
 - `spotify.py` – Spotify-Steuerung (Web API, PKCE-Anmeldung, App starten, Abspielen mit Erfolgskontrolle, lokale Musikbefehle); `spotify_test.py` simuliert die Spotify-API für den Selbsttest.
-- `updater.py` – Update über GitHub-Releases. `selbstausbau.py` – dieser Selbst-Ausbau. Nicht ohne Auftrag ändern.
+- `skills.py` – lokale, selbst gebaute Skills in `Installationsordner\Skills\<id>\skill.py` (nie auf GitHub). Laden,
+  Werkzeuge pruefen, an/aus (`skills_aus`), Ausfuehren mit `SkillHelfer` als `jarvis`-Objekt. Menue: `SkillsFenster`.
+- `selbstausbau.py` – baut Skills mit der eingestellten KI, testet sie per `--skilltest` im eigenen Prozess.
+  Aendert nie den Kern und laedt nichts hoch. Nicht ohne Auftrag ändern.
+- `updater.py` – Update über GitHub-Releases. Nicht ohne Auftrag ändern.
 - `installer/`, `.github/workflows/release.yml` – Installer und Release-Bau. Nicht ohne Auftrag ändern.
 
 ## Regeln

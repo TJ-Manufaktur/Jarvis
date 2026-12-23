@@ -99,24 +99,24 @@ Geld, Religion oder Politik) und fragt ab und zu nach. „Lern mich kennen“ st
 liegt lokal auf deinem PC; für Antworten wird es an den gewählten KI-Anbieter mitgeschickt. Automatisches Lernen und
 Rückfragen lassen sich in den Einstellungen abschalten.
 
-## Selbst-Ausbau
+## Selbst-Ausbau: Skills
 
-Jarvis kann sich auf Auftrag selbst erweitern, z. B. „Hey Jarvis, bau dir eine Funktion ein, die mir morgens das Wetter
-vorliest“. Dafür nutzt er Claude Code mit deinem Claude-Abo.
+Jarvis kann sich auf Auftrag neue Fähigkeiten beibringen, z. B. „Hey Jarvis, lerne mir morgens zu sagen, ob ich einen
+Regenschirm brauche“. Die Grundfunktionen kommen immer von GitHub (Updates). Was Jarvis sich selbst baut, ist ein
+**Skill**. Er liegt nur auf deinem PC im Installationsordner unter `Skills\` und wird nie hochgeladen. So kann niemand
+über Jarvis das GitHub-Projekt verändern.
 
-1. Jarvis fragt einmal nach, ob er starten soll (Auftrag, Modell, Ordner).
-2. Im Hintergrund holt er den Quellcode von GitHub nach `%USERPROFILE%\Jarvis-Entwicklung`, lässt Claude Code programmieren
-   und führt den Selbsttest aus (bei Fehlern eine Reparatur-Runde). Du kannst Jarvis solange normal nutzen.
-3. Ein Fenster zeigt alle Änderungen. **Veröffentlichen** lädt sie nach GitHub (neue Versionsnummer + CHANGELOG),
-   **Verwerfen** löscht sie. Ohne deine Bestätigung wird nichts hochgeladen.
-4. Sobald GitHub die neue Version gebaut und getestet hat (ca. 4 Minuten), meldet sich Jarvis und bietet das Update an.
-   Scheitert der Test auf GitHub, entsteht keine neue Version – deine installierte läuft unverändert weiter.
+1. Jarvis fragt einmal nach, ob er den Skill bauen soll.
+2. Im Hintergrund programmiert die eingestellte KI (Claude, ChatGPT oder Gemini) den Skill. Jarvis testet ihn in einem
+   eigenen Prozess und lässt Fehler bis zu zweimal reparieren. Du kannst Jarvis solange normal nutzen.
+3. Ein Fenster zeigt Code und Testergebnis. **Skill aktivieren** speichert ihn, **Verwerfen** löscht den Entwurf.
+4. Ändern: „Ändere den Skill Spritpreis, er soll auch Diesel nennen“. Die vorige Version bleibt als `skill_vorher.py` liegen.
 
-**Einmalig nötig:** Git (`winget install Git.Git`), Claude Code (angemeldet mit deinem Abo) und für den lokalen Test
-Python 3.11/3.12. Beim ersten Hochladen fragt Git im Browser nach deiner GitHub-Anmeldung.
-Modell und Ordner änderst du in den Einstellungen (`sonnet` programmiert besser, `haiku` spart Kontingent).
-Protokoll: `%LOCALAPPDATA%\Jarvis\ausbau_protokoll.log`. Claude Code darf dabei nur Dateien im Arbeitsordner lesen und
-ändern – keine Befehle ausführen und nichts hochladen; das Hochladen macht Jarvis erst nach deinem Klick.
+**Skills-Menü** (Einstellungen → Skills, Tray-Menü oder „Zeig meine Skills“): Mit dem Schalter schaltest du einen Skill
+vorübergehend aus und wieder ein, ganz ohne Neustart. „Löschen“ verschiebt ihn in den Papierkorb. Das geht auch per
+Sprache: „Schalte den Skill Spritpreis aus“.
+
+Skills bleiben bei Updates erhalten. Protokoll: `%LOCALAPPDATA%\Jarvis\ausbau_protokoll.log`.
 
 **Neue Version veröffentlichen (für Entwickler)**
 1. Änderungen machen, `APP_VERSION` in `assistent.py` erhöhen (z. B. `1.0.1`), Eintrag in `CHANGELOG.md`.

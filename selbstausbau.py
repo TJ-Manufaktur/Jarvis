@@ -1,285 +1,194 @@
-"""Selbst-Ausbau: Jarvis erweitert sich auf Auftrag mit Claude Code (dein Claude-Abo).
+"""Selbst-Ausbau: Jarvis baut sich auf Auftrag neue Faehigkeiten als lokale Skills.
+
+Der Kern von Jarvis kommt nur von GitHub (Updates). Selbst gebaute Skills liegen im Installationsordner unter
+Skills/<id>/ und werden nie hochgeladen - so kann niemand ueber Jarvis das GitHub-Projekt veraendern.
 
 Ablauf:
-  1. Arbeitskopie des GitHub-Repos auf dem PC holen bzw. auf den neuesten Stand bringen
-  2. Claude Code baut den Auftrag ein (darf nur Dateien im Entwicklungsordner lesen/schreiben,
-     keine Befehle ausfuehren, nichts hochladen)
-  3. Jarvis fuehrt den Selbsttest aus (bei Fehlern eine Reparatur-Runde)
-  4. Der Nutzer sieht die Aenderungen und entscheidet: veroeffentlichen oder verwerfen
-  5. Veroeffentlichen = Version erhoehen, CHANGELOG, Commit, Push -> GitHub baut das Release
+  1. Die eingestellte KI (Claude, ChatGPT, Gemini ...) schreibt skill.py nach festen Regeln
+  2. Jarvis testet den Entwurf in einem eigenen Prozess (laden, Werkzeuge pruefen, selbsttest())
+  3. Bei Fehlern bis zu zwei Reparatur-Runden
+  4. Der Nutzer sieht Code und Testergebnis und entscheidet: Skill aktivieren oder verwerfen
 """
 
-import json
 import os
 import re
-import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
-REPO_URL = "https://github.com/TJ-Manufaktur/Jarvis.git"
-CLAUDE_WERKZEUGE = "Read,Edit,Write,Glob,Grep"
-KEIN_FENSTER = 0x08000000 if sys.platform == "win32" else 0
-SENSIBLE_DATEIEN = ("updater.py", "selbstausbau.py", "installer/", ".github/")
+import skills
 
-REGELN = """Du erweiterst den Quellcode von Jarvis, einem persoenlichen KI-Desktop-Assistenten fuer Windows (Python, customtkinter).
-Lies zuerst CLAUDE.md im Projektordner und halte dich an die Regeln dort.
-Wichtig:
-- Setze genau den Auftrag um, nicht mehr. Kleine, saubere Aenderungen, bestehende Funktionen nicht kaputt machen.
-- APP_VERSION und CHANGELOG.md NICHT aendern, das macht Jarvis selbst.
-- updater.py, selbstausbau.py, installer/ und .github/ nur aendern, wenn der Auftrag es ausdruecklich verlangt.
-- Neue Python-Pakete nur, wenn unvermeidbar; dann in requirements.txt eintragen.
-- Ergaenze in selbsttest() eine kurze Pruefung fuer die neue Funktion, wenn das ohne Hardware moeglich ist.
-- Keine Geheimnisse, Schluessel oder persoenlichen Daten in den Code schreiben.
-Antworte am Ende GENAU in diesem Format (Deutsch):
-TITEL: <ein kurzer Satz, was neu ist>
-AENDERUNGEN:
-- <Punkt>
-- <Punkt>
-HINWEISE: <was der Nutzer wissen oder einstellen muss, oder 'keine'>"""
+KEIN_FENSTER = 0x08000000 if sys.platform == "win32" else 0
+REPARATUR_RUNDEN = 2
+
+ANLEITUNG = '''Du schreibst einen SKILL fuer Jarvis, einen persoenlichen KI-Desktop-Assistenten fuer Windows (Python 3.12).
+Ein Skill ist EINE Python-Datei skill.py, die Jarvis neue Werkzeuge gibt. Jarvis' KI ruft diese Werkzeuge auf, wenn
+der Nutzer etwas Passendes moechte. Der Kern von Jarvis wird NICHT veraendert.
+
+Pflichtinhalt von skill.py:
+    NAME = "Kurzer deutscher Titel"
+    BESCHREIBUNG = "Ein Satz, was der Skill kann"
+    WERKZEUGE = [
+        {"name": "eindeutiger_name",          # nur a-z, 0-9, _ ; 3-50 Zeichen; nicht wie vorhandene Werkzeuge
+         "description": "Wann und wofuer die KI dieses Werkzeug nutzen soll (konkret, deutsch).",
+         "parameters": {"type": "object",
+                        "properties": {"text": {"type": "string", "description": "..."}},   # mindestens EINE Eigenschaft
+                        "required": []}},
+    ]
+
+    def ausfuehren(werkzeug, args, jarvis):
+        """werkzeug = Name, args = dict. Gibt einen kurzen deutschen Ergebnistext (str) zurueck."""
+        ...
+
+    def selbsttest(jarvis):
+        """Prueft die Logik OHNE Internet, Mikrofon oder echte Geraete; assert bei Fehlern."""
+        ...
+
+Das jarvis-Objekt:
+    jarvis.daten_ordner            -> pathlib.Path, eigener Ordner fuer Dateien/JSON des Skills
+    jarvis.bestaetigen(frage)      -> bool, fragt den Nutzer mit Ja/Nein-Fenster
+    jarvis.melden(text)            -> zeigt eine Meldung im Chat-Fenster (auch aus Hintergrund-Threads erlaubt)
+    jarvis.sagen(text)             -> spricht einen kurzen Satz (z. B. fuer Hinweise aus einem Hintergrund-Thread)
+    jarvis.einstellungen()         -> dict (Kopie, ohne Geheimnisse), z. B. "anrede", "wetter_ort"
+    jarvis.werkzeug(name, args)    -> ruft ein eingebautes Jarvis-Werkzeug auf und gibt dessen Text zurueck, z. B.
+                                      "wetter" {"ort": ...}, "websuche" {"suchbegriff": ...}, "webseite_abrufen" {"url": ...},
+                                      "ha_aktion" {"domain","service","entity_id"}, "programm_starten" {"name": ...}, "oeffnen" {"ziel": ...},
+                                      "erinnerung_stellen", "liste", "pc_steuern", "systemstatus", "zwischenablage"
+
+Regeln:
+- Nur Standardbibliothek sowie requests, bs4, PIL, numpy, psutil. Keine weiteren Pakete. Imports von Fremdpaketen erst
+  innerhalb von Funktionen.
+- Netzwerkzugriffe mit timeout (max. 20 s). Fehler abfangen und als verstaendlichen Text zurueckgeben.
+- Riskantes (Dateien ausserhalb von jarvis.daten_ordner schreiben oder loeschen, Geld, Nachrichten senden,
+  Schloesser/Alarm) NUR nach jarvis.bestaetigen(...). Im Test liefert bestaetigen() immer False.
+- Nichts im Jarvis-Programmordner ausser jarvis.daten_ordner veraendern. Keine Passwoerter, Schluessel oder
+  persoenlichen Daten in den Code schreiben. Keine Adminrechte.
+- Hintergrund-Aufgaben nur als daemon-Thread und nur, wenn der Auftrag es verlangt.
+- Ergebnistexte werden vorgelesen: kurz, ohne Markdown.
+- Bezeichner deutsch ohne Umlaute.
+
+Antworte GENAU in diesem Format und mit nichts anderem:
+ID: <skill-id, a-z 0-9 _, 3-40 Zeichen>
+TITEL: <kurzer Titel>
+BESCHREIBUNG: <ein Satz>
+HINWEISE: <was der Nutzer wissen oder einstellen muss, oder 'keine'>
+```python
+<der komplette Inhalt von skill.py>
+```'''
 
 
 class AusbauFehler(Exception):
     pass
 
 
-# ---------------------------------------------------------------- Hilfen
-
-def _run(befehl, cwd=None, timeout=300, eingabe=None):
-    return subprocess.run(befehl, cwd=cwd, input=eingabe, capture_output=True, text=True, encoding="utf-8",
-                          errors="replace", timeout=timeout, creationflags=KEIN_FENSTER)
-
-
-def _git_identitaet(ordner):
-    r = _run(["git", "config", "user.name"], cwd=ordner, timeout=30)
-    if r.stdout.strip():
-        return []
-    return ["-c", "user.name=Jarvis", "-c", "user.email=jarvis@localhost"]
-
-
-def git(argumente, ordner, timeout=180, erlaubt_fehler=False):
-    r = _run(["git", *_git_identitaet(ordner), *argumente] if argumente[0] == "commit" else ["git", *argumente],
-             cwd=ordner, timeout=timeout)
-    if r.returncode != 0 and not erlaubt_fehler:
-        raise AusbauFehler(f"git {argumente[0]} fehlgeschlagen: {(r.stderr or r.stdout).strip()[:500]}")
-    return r
-
-
-def standard_ordner():
-    return str(Path.home() / "Jarvis-Entwicklung")
-
-
-def voraussetzungen(claude_pfad):
-    fehlt = []
-    if not shutil.which("git"):
-        fehlt.append("Git fehlt. Installieren: in der Eingabeaufforderung 'winget install Git.Git' (danach Jarvis neu starten).")
-    if not claude_pfad:
-        fehlt.append("Claude Code fehlt. Installieren und einmal 'claude' starten, um dich mit deinem Abo anzumelden.")
-    return fehlt
-
-
-# ---------------------------------------------------------------- Versionsnummer und CHANGELOG
-
-def version_lesen(text):
-    m = re.search(r'APP_VERSION\s*=\s*"([^"]+)"', text)
-    if not m:
-        raise AusbauFehler("APP_VERSION nicht gefunden.")
-    return m.group(1)
-
-
-def version_erhoehen(version):
-    teile = [int(x) for x in re.findall(r"\d+", version)[:3]] + [0, 0, 0]
-    return f"{teile[0]}.{teile[1]}.{teile[2] + 1}"
-
-
-def version_setzen(text, neu):
-    return re.sub(r'(APP_VERSION\s*=\s*")[^"]+(")', rf"\g<1>{neu}\g<2>", text, count=1)
-
-
-def changelog_ergaenzen(text, version, titel, punkte):
-    eintrag = f"## {version}\n- {titel}\n" + "".join(f"- {p}\n" for p in punkte if p and p != titel) + "\n"
-    if "\n## " in text:
-        i = text.index("\n## ") + 1
-        return text[:i] + eintrag + text[i:]
-    return (text.rstrip() + "\n\n" if text.strip() else "# Änderungen\n\n") + eintrag
-
-
-def zusammenfassung_parsen(text):
+def antwort_parsen(text):
     text = (text or "").strip()
-    titel = re.search(r"TITEL:\s*(.+)", text)
-    punkte_block = re.search(r"AENDERUNGEN:\s*(.*?)(?:\nHINWEISE:|\Z)", text, flags=re.S)
-    hinweise = re.search(r"HINWEISE:\s*(.+)", text, flags=re.S)
-    punkte = []
-    if punkte_block:
-        punkte = [re.sub(r"^[-*•]\s*", "", z).strip() for z in punkte_block.group(1).splitlines()]
-        punkte = [p for p in punkte if p]
-    erster = next((z for z in text.splitlines() if z.strip()), "Erweiterung")
+
+    def feld(name):
+        m = re.search(rf"^{name}:\s*(.+)$", text, flags=re.M)
+        return m.group(1).strip() if m else ""
+
+    code = re.search(r"```(?:python|py)?\s*\n(.*?)```", text, flags=re.S)
+    if not code:
+        raise AusbauFehler("Die KI hat keinen Python-Code geliefert.\n\n" + text[:600])
     return {
-        "titel": (titel.group(1).strip() if titel else erster.strip())[:150],
-        "punkte": punkte[:12],
-        "hinweise": (hinweise.group(1).strip() if hinweise else "")[:600],
-        "roh": text[:3000],
+        "id": feld("ID"),
+        "titel": feld("TITEL")[:120] or "Neuer Skill",
+        "beschreibung": feld("BESCHREIBUNG")[:300],
+        "hinweise": feld("HINWEISE")[:600],
+        "code": code.group(1).strip() + "\n",
     }
 
 
-# ---------------------------------------------------------------- Arbeitskopie und Test
-
-def arbeitskopie_vorbereiten(ordner, status):
-    ordner = Path(ordner)
-    if not (ordner / ".git").exists():
-        if ordner.exists() and any(ordner.iterdir()):
-            raise AusbauFehler(f"Der Entwicklungsordner {ordner} ist nicht leer und kein Git-Repo. Bitte einen anderen Ordner einstellen.")
-        status("Ausbau: lade den Quellcode von GitHub ...")
-        ordner.parent.mkdir(parents=True, exist_ok=True)
-        r = _run(["git", "clone", REPO_URL, str(ordner)], timeout=600)
-        if r.returncode != 0:
-            raise AusbauFehler(f"Klonen fehlgeschlagen: {(r.stderr or r.stdout).strip()[:500]}")
-    status("Ausbau: hole den neuesten Stand ...")
-    git(["fetch", "origin"], ordner)
-    git(["checkout", "-f", "-B", "main", "origin/main"], ordner)
-    git(["reset", "--hard", "origin/main"], ordner)
-    git(["clean", "-fd", "-e", ".venv"], ordner)
-    return git(["rev-parse", "HEAD"], ordner).stdout.strip()
+def test_befehl(ordner, ergebnisdatei):
+    """Testet den Entwurf in einem eigenen Prozess (Absturz oder Endlosschleife legen Jarvis nicht lahm)."""
+    if getattr(sys, "frozen", False):
+        return [sys.executable, "--skilltest", str(ordner), str(ergebnisdatei)]
+    return [sys.executable, str(Path(__file__).resolve().parent / "assistent.py"), "--skilltest", str(ordner), str(ergebnisdatei)]
 
 
-def python_finden(ordner, status):
-    """Python fuer den lokalen Selbsttest. Legt beim ersten Mal ein .venv an. None = keins vorhanden."""
-    venv = Path(ordner) / ".venv" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
-    if not venv.exists():
-        basis = None
-        if shutil.which("py"):
-            basis = ["py", "-3"]
-        elif shutil.which("python") and "WindowsApps" not in (shutil.which("python") or ""):
-            basis = ["python"]
-        elif shutil.which("python3"):
-            basis = ["python3"]
-        if not basis:
-            return None
-        status("Ausbau: richte die Testumgebung ein (einmalig, ca. 1-2 Minuten) ...")
-        r = _run([*basis, "-m", "venv", str(Path(ordner) / ".venv")], timeout=300)
-        if r.returncode != 0 or not venv.exists():
-            return None
-    status("Ausbau: pruefe die Testumgebung ...")
-    _run([str(venv), "-m", "pip", "install", "-q", "--disable-pip-version-check", "-r", "requirements.txt"],
-         cwd=ordner, timeout=900)
-    return str(venv)
-
-
-def selbsttest_ausfuehren(ordner, python):
-    for datei in Path(ordner).glob("*.py"):
-        r = _run([python, "-m", "py_compile", str(datei)], cwd=ordner, timeout=60)
-        if r.returncode != 0:
-            return False, (r.stderr or r.stdout)[-2500:]
-    r = _run([python, "assistent.py", "--selftest"], cwd=ordner, timeout=240)
-    ausgabe = (r.stdout + "\n" + r.stderr).strip()
-    return r.returncode == 0 and "BESTANDEN" in ausgabe and "NICHT BESTANDEN" not in ausgabe, ausgabe[-2500:]
-
-
-def claude_ausfuehren(claude, ordner, auftrag, modell, protokoll=None, timeout=1800):
-    befehl = [claude, "-p", "--output-format", "json", "--model", modell or "sonnet",
-              "--permission-mode", "acceptEdits", "--tools", CLAUDE_WERKZEUGE, "--allowedTools", CLAUDE_WERKZEUGE,
-              "--strict-mcp-config", "--no-session-persistence", "--max-turns", "80",
-              "--append-system-prompt", REGELN]
+def entwurf_testen(ordner, timeout=90):
+    ergebnisdatei = Path(tempfile.gettempdir()) / f"jarvis_skilltest_{os.getpid()}_{int(time.time() * 1000)}.txt"
     try:
-        r = _run(befehl, cwd=ordner, timeout=timeout, eingabe=auftrag)
+        r = subprocess.run(test_befehl(ordner, ergebnisdatei), capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=timeout, creationflags=KEIN_FENSTER)
     except subprocess.TimeoutExpired:
-        raise AusbauFehler("Claude Code hat zu lange gebraucht (ueber 30 Minuten). Bitte den Auftrag kleiner fassen.")
-    if protokoll:
-        try:
-            with open(protokoll, "a", encoding="utf-8") as f:
-                f.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} =====\nAUFTRAG:\n{auftrag}\n\nSTDOUT:\n{r.stdout[-20000:]}\n"
-                        f"STDERR:\n{r.stderr[-5000:]}\n")
-        except OSError:
-            pass
+        return False, f"Der Test lief laenger als {timeout} Sekunden (Endlosschleife oder blockierender Aufruf beim Laden?)."
     try:
-        daten = json.loads(r.stdout)
-    except json.JSONDecodeError:
-        raise AusbauFehler(f"Claude Code: {(r.stderr or r.stdout).strip()[:500] or 'keine Antwort'}")
-    if daten.get("is_error"):
-        raise AusbauFehler(f"Claude Code: {str(daten.get('result') or daten.get('subtype'))[:500]}")
-    return daten.get("result") or "", daten.get("total_cost_usd")
+        ausgabe = ergebnisdatei.read_text(encoding="utf-8")
+        ergebnisdatei.unlink()
+    except OSError:
+        ausgabe = ((r.stdout or "") + "\n" + (r.stderr or "")).strip() or f"Kein Testergebnis (Exitcode {r.returncode})."
+    return r.returncode == 0 and "SKILLTEST OK" in ausgabe, ausgabe[-3000:]
 
 
-def aenderungen_lesen(ordner):
-    git(["add", "-A"], ordner)
-    stat = git(["diff", "--cached", "--stat"], ordner).stdout.strip()
-    diff = git(["diff", "--cached"], ordner).stdout
-    dateien = [z for z in git(["diff", "--cached", "--name-only"], ordner).stdout.splitlines() if z.strip()]
-    return stat, diff, dateien
+def ausbauen(ki, auftrag, kern_namen, status, skill_id=None, protokoll=None):
+    """ki(nachrichten) -> Antworttext. Erstellt und testet einen Entwurf. Gibt ein Ergebnis-dict zurueck."""
+    vorhanden = ""
+    if skill_id:
+        alt = skills.skills_ordner() / skill_id / "skill.py"
+        if not alt.exists():
+            raise AusbauFehler(f"Den Skill '{skill_id}' gibt es nicht.")
+        vorhanden = (f"\n\nAENDERE diesen vorhandenen Skill (ID bleibt '{skill_id}'), behalte funktionierende Teile:\n"
+                     f"```python\n{alt.read_text(encoding='utf-8')}\n```")
+    andere = [f"- {s['id']}: {s['titel']} ({', '.join(s['werkzeuge'])})" for s in skills.liste() if s["id"] != skill_id]
+    kontext = ("\n\nBereits vergebene Werkzeugnamen (nicht verwenden): " + ", ".join(sorted(kern_namen))
+               + ("\nVorhandene Skills:\n" + "\n".join(andere) if andere else ""))
+    nachrichten = [{"role": "system", "content": ANLEITUNG + kontext},
+                   {"role": "user", "content": f"Auftrag des Nutzers:\n{auftrag}{vorhanden}"}]
+
+    status("Ausbau: die KI schreibt den Skill ...")
+    antwort = ki(nachrichten)
+    _protokollieren(protokoll, "ENTWURF", auftrag, antwort)
+    teile = antwort_parsen(antwort)
+    sid = skill_id or (teile["id"] if skills.ID_MUSTER.match(teile["id"] or "") else skills.id_aus_text(teile["titel"]))
+    if not skill_id and (skills.skills_ordner() / sid).exists():
+        sid = f"{sid[:34]}_{time.strftime('%H%M%S')}"
+    entwurf = skills.entwurf_ordner() / sid
+    skills.entwurf_verwerfen(entwurf)
+    entwurf.mkdir(parents=True)
+
+    runde = 0
+    while True:
+        (entwurf / "skill.py").write_text(teile["code"], encoding="utf-8")
+        status("Ausbau: teste den Skill ..." if runde == 0 else f"Ausbau: teste die Reparatur ({runde}) ...")
+        ok, test_text = entwurf_testen(entwurf)
+        if ok or runde >= REPARATUR_RUNDEN:
+            break
+        runde += 1
+        status(f"Ausbau: Test fehlgeschlagen, die KI repariert ({runde}/{REPARATUR_RUNDEN}) ...")
+        nachrichten += [{"role": "assistant", "content": antwort},
+                        {"role": "user", "content": f"Der Test ist fehlgeschlagen:\n{test_text}\n\nBehebe den Fehler, ohne die "
+                                                    "Funktion zu entfernen. Antworte wieder im vollstaendigen Format."}]
+        antwort = ki(nachrichten)
+        _protokollieren(protokoll, f"REPARATUR {runde}", auftrag, antwort)
+        try:
+            neu = antwort_parsen(antwort)
+        except AusbauFehler:
+            break
+        teile = {**teile, **{k: v for k, v in neu.items() if v and k != "id"}}
+
+    return {**teile, "id": sid, "auftrag": auftrag, "entwurf": str(entwurf), "test_ok": ok, "test_text": test_text,
+            "aenderung": bool(skill_id), "reparaturen": runde}
 
 
-# ---------------------------------------------------------------- Hauptablauf
-
-def ausbauen(claude, ordner, auftrag, modell, status, protokoll=None):
-    fehlt = voraussetzungen(claude)
-    if fehlt:
-        raise AusbauFehler("\n".join(fehlt))
-    basis = arbeitskopie_vorbereiten(ordner, status)
-    python = python_finden(ordner, status)
-
-    status("Ausbau: Claude Code programmiert ... (das dauert meist 2-10 Minuten)")
-    text, kosten = claude_ausfuehren(claude, ordner, f"Auftrag des Nutzers:\n{auftrag}", modell, protokoll)
-    stat, diff, dateien = aenderungen_lesen(ordner)
-    if not dateien:
-        raise AusbauFehler("Claude Code hat nichts geaendert.\n\n" + text[:800])
-
-    test_ok, test_text = (None, "Kein Python auf dem PC gefunden - es testet nur GitHub beim Bauen.")
-    if python:
-        status("Ausbau: Selbsttest laeuft ...")
-        test_ok, test_text = selbsttest_ausfuehren(ordner, python)
-        if not test_ok:
-            status("Ausbau: Selbsttest fehlgeschlagen, Claude Code repariert ...")
-            reparatur = (f"Du hast fuer diesen Auftrag bereits Aenderungen gemacht (siehe 'git diff' bzw. die Dateien):\n{auftrag}\n\n"
-                         f"Der Selbsttest bzw. die Syntaxpruefung schlaegt jetzt fehl:\n{test_text}\n\n"
-                         "Behebe die Fehler, ohne die neue Funktion zu entfernen.")
-            text2, kosten2 = claude_ausfuehren(claude, ordner, reparatur, modell, protokoll)
-            text = text2 if "TITEL:" in text2 else text
-            kosten = (kosten or 0) + (kosten2 or 0)
-            stat, diff, dateien = aenderungen_lesen(ordner)
-            status("Ausbau: Selbsttest laeuft erneut ...")
-            test_ok, test_text = selbsttest_ausfuehren(ordner, python)
-
-    ergebnis = zusammenfassung_parsen(text)
-    ergebnis.update({
-        "auftrag": auftrag, "basis": basis, "diffstat": stat, "diff": diff, "dateien": dateien,
-        "test_ok": test_ok, "test_text": test_text, "kosten": kosten,
-        "sensibel": [d for d in dateien if d.startswith(SENSIBLE_DATEIEN)],
-    })
-    return ergebnis
+def uebernehmen(ergebnis):
+    return skills.uebernehmen(ergebnis["entwurf"], {
+        "titel": ergebnis["titel"], "beschreibung": ergebnis["beschreibung"], "hinweise": ergebnis.get("hinweise", ""),
+        "auftrag": ergebnis["auftrag"][:2000]})
 
 
-def veroeffentlichen(ordner, ergebnis, status):
-    """Version erhoehen, CHANGELOG ergaenzen, committen und nach GitHub hochladen. Gibt die neue Version zurueck."""
-    ordner = Path(ordner)
-    status("Veroeffentliche: bereite Commit vor ...")
-    git(["add", "-A"], ordner)
-    git(["commit", "-q", "-m", f"Ausbau: {ergebnis['titel']}"], ordner)
-    git(["fetch", "origin"], ordner)
-    r = git(["rebase", "origin/main"], ordner, erlaubt_fehler=True)
-    if r.returncode != 0:
-        git(["rebase", "--abort"], ordner, erlaubt_fehler=True)
-        raise AusbauFehler("Auf GitHub gab es inzwischen andere Aenderungen, die sich mit dem Ausbau ueberschneiden. "
-                           "Bitte den Auftrag noch einmal geben.")
-    haupt = ordner / "assistent.py"
-    code = haupt.read_text(encoding="utf-8")
-    neu = version_erhoehen(version_lesen(code))
-    haupt.write_text(version_setzen(code, neu), encoding="utf-8")
-    log = ordner / "CHANGELOG.md"
-    alt = log.read_text(encoding="utf-8") if log.exists() else ""
-    log.write_text(changelog_ergaenzen(alt, neu, ergebnis["titel"], ergebnis.get("punkte", [])), encoding="utf-8")
-    git(["add", "-A"], ordner)
-    git(["commit", "-q", "--amend", "-m", f"{neu}: {ergebnis['titel']}\n\nAuftrag: {ergebnis.get('auftrag', '')[:500]}"], ordner)
-    status("Veroeffentliche: lade nach GitHub hoch (beim ersten Mal fragt Git nach deiner GitHub-Anmeldung) ...")
-    r = git(["push", "origin", "HEAD:main"], ordner, timeout=600, erlaubt_fehler=True)
-    if r.returncode != 0:
-        git(["reset", "--hard", "origin/main"], ordner, erlaubt_fehler=True)
-        raise AusbauFehler(f"Hochladen fehlgeschlagen: {(r.stderr or r.stdout).strip()[:500]}\n\n"
-                           "Ist Git mit deinem GitHub-Konto angemeldet? Der Ausbau wurde verworfen.")
-    return neu
+def verwerfen(ergebnis):
+    skills.entwurf_verwerfen(ergebnis["entwurf"])
 
 
-def verwerfen(ordner):
-    if (Path(ordner) / ".git").exists():
-        git(["reset", "--hard", "origin/main"], ordner, erlaubt_fehler=True)
-        git(["clean", "-fd", "-e", ".venv"], ordner, erlaubt_fehler=True)
+def _protokollieren(protokoll, art, auftrag, antwort):
+    if not protokoll:
+        return
+    try:
+        with open(protokoll, "a", encoding="utf-8") as f:
+            f.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} {art} =====\nAUFTRAG:\n{auftrag}\n\nANTWORT:\n{antwort[-20000:]}\n")
+    except OSError:
+        pass
