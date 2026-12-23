@@ -22,6 +22,13 @@ Jarvis beendet, aktualisiert und neu gestartet. Einstellungen und Gedächtnis bl
 **Per Befehl:** „Hey Jarvis, update dich“ installiert eine neue Version sofort (ohne Rückfrage) und startet neu.
 „Such nach Updates“ bzw. „Welche Version hast du?“ schaut nur nach. „Starte neu“ startet Jarvis neu.
 
+## Mikrofon einstellen
+
+Einstellungen → **Mikrofon**: *Empfindlichkeit „Hey Jarvis“* (reagiert er nicht → erhöhen, springt er ohne Grund an →
+verringern), *Empfindlichkeit Spracherkennung* (bricht er beim Sprechen ab oder hört dich nicht → erhöhen; laute
+Umgebung → verringern) und *Verstärkung* für leise Mikrofone. **Mikrofon testen** zeigt live Pegel, Schwelle und wie
+sicher „Hey Jarvis“ erkannt wird; die Regler wirken dabei sofort.
+
 ## Spotify (wie bei Alexa)
 
 „Hey Jarvis, spiel Highway to Hell von AC/DC“, „Spiel meine Playlist Autofahrt“, „Spiel meine Lieblingssongs“,

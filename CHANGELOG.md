@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.2.1
+- Mikrofon einstellbar (Einstellungen → Mikrofon): Empfindlichkeit für „Hey Jarvis“, Empfindlichkeit der Spracherkennung und Verstärkung für leise Mikrofone
+- Neuer Mikrofontest mit Live-Pegel, Sprach-Schwelle und Anzeige, wie sicher „Hey Jarvis“ erkannt wird – Regler wirken sofort
+
 ## 1.2.0
 - Spotify-Steuerung wie bei Alexa: „Spiel …“ (Song, Künstler, Album, Playlist, eigene Playlist, Lieblingssongs), Pause, Weiter, Nächstes/Vorheriges Lied, Lauter/Leiser, Lautstärke, Zufall, „Was läuft gerade?“
 - Startet die Spotify-App bei Bedarf selbst und prüft nach jedem „Spiel …“, ob die Musik wirklich läuft (sonst zweiter Versuch)

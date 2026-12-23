@@ -28,7 +28,7 @@ import customtkinter as ctk
 from tkinter import filedialog, messagebox
 
 APP_NAME = "Jarvis"
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.2.1"
 
 
 def ressource(name):
@@ -83,6 +83,9 @@ DEFAULT_CONFIG = {
     "aktivierungswort": True,
     "picovoice_key": "",         # leer = "Hey Jarvis" (openWakeWord), gesetzt = "Jarvis" (Porcupine)
     "sprechpause": 1.4,          # Sekunden Stille, bis die Aufnahme endet
+    "mikro_wort": 50,            # Empfindlichkeit Aktivierungswort: 0 = reagiert selten, 100 = reagiert sehr leicht
+    "mikro_sprache": 50,         # Empfindlichkeit Spracherkennung: 0 = nur laute Sprache, 100 = auch leise Sprache
+    "mikro_verstaerkung": 100,   # digitale Verstaerkung in Prozent (100 = aus, bis 400 fuer leise Mikrofone)
     "hud_port": 8765,            # Schnittstelle fuer das Wallpaper (nur lokal erreichbar)
     "im_hintergrund_starten": False,
     "auto_update": True,
@@ -1202,6 +1205,46 @@ def claude_abo_anfrage(cfg, nachrichten, werkzeuge=True):
 UMGEBUNG = {"rauschen": 300.0}
 RATE = 16000
 
+# Empfindlichkeit des Mikrofons (wird beim Start und beim Speichern der Einstellungen aktualisiert)
+MIKROFON = {"wort": 50, "sprache": 50, "verstaerkung": 1.0, "wert": 0.0, "pegel": 0.0}
+
+
+def mikrofon_einstellen(cfg):
+    def zahl(k, standard, lo, hi):
+        try:
+            return max(lo, min(hi, int(float(cfg.get(k, standard)))))
+        except (TypeError, ValueError):
+            return standard
+    MIKROFON["wort"] = zahl("mikro_wort", 50, 0, 100)
+    MIKROFON["sprache"] = zahl("mikro_sprache", 50, 0, 100)
+    MIKROFON["verstaerkung"] = zahl("mikro_verstaerkung", 100, 100, 400) / 100.0
+
+
+def wort_schwelle(sprechend=False):
+    """Schwelle fuer 'Hey Jarvis' (openWakeWord-Wert 0..1): Empfindlichkeit 0 -> 0.80, 50 -> 0.50, 100 -> 0.20.
+    Waehrend Jarvis spricht etwas strenger, damit er sich nicht ueber die eigene Box unterbricht."""
+    schwelle = 0.8 - 0.006 * MIKROFON["wort"]
+    return min(0.92, schwelle + 0.15) if sprechend else schwelle
+
+
+def sprach_schwelle():
+    """Ab welcher Lautstaerke ein Block als Sprechen zaehlt: Empfindlichkeit 0 -> 3.4x Umgebung, 50 -> 2.2x, 100 -> 1.4x."""
+    e = MIKROFON["sprache"]
+    faktor = 3.4 - 0.024 * e if e <= 50 else 2.2 - 0.016 * (e - 50)
+    untergrenze = 220.0 * (1.6 - 0.012 * e)          # 0 -> 352, 50 -> 220, 100 -> 88
+    return max(untergrenze, UMGEBUNG["rauschen"] * faktor)
+
+
+def verstaerken(daten, faktor=None):
+    """Hebt leise Mikrofone digital an (16-bit, mit Begrenzung gegen Uebersteuern)."""
+    faktor = MIKROFON["verstaerkung"] if faktor is None else faktor
+    if faktor <= 1.001 or not daten:
+        return daten
+    import numpy as np
+
+    werte = np.frombuffer(daten, dtype=np.int16).astype(np.int32) * faktor
+    return np.clip(werte, -32768, 32767).astype(np.int16).tobytes()
+
 
 def _lautstaerke(daten):
     import array
@@ -1224,7 +1267,7 @@ def aufnehmen(lesen, block, pause_s=1.4, max_s=40, start_timeout_s=6.0, verwerfe
     lesen(block) liefert rohe 16-bit-Mono-Daten mit 16 kHz."""
     for _ in range(int(verwerfen_s * RATE / block)):
         lesen(block)  # z. B. den eigenen Piepton nicht mit aufnehmen
-    schwelle = max(220.0, UMGEBUNG["rauschen"] * 2.2)
+    schwelle = sprach_schwelle()
     rahmen_s = block / RATE
     daten, gesprochen, stille, gesamt = [], False, 0.0, 0.0
     while gesamt < max_s:
@@ -1260,7 +1303,7 @@ def mikrofon_aufnahme(pause_s=1.4):
     pa = pyaudio.PyAudio()
     strom = pa.open(rate=RATE, channels=1, format=pyaudio.paInt16, input=True, frames_per_buffer=1024)
     try:
-        return aufnehmen(lambda n: strom.read(n, exception_on_overflow=False), 1024, pause_s=pause_s)
+        return aufnehmen(lambda n: verstaerken(strom.read(n, exception_on_overflow=False)), 1024, pause_s=pause_s)
     finally:
         strom.stop_stream()
         strom.close()
@@ -1584,7 +1627,8 @@ class Aktivierungswort(threading.Thread):
         import struct
         import pvporcupine
 
-        porcupine = pvporcupine.create(access_key=schluessel, keywords=["jarvis"])
+        porcupine = pvporcupine.create(access_key=schluessel, keywords=["jarvis"],
+                                       sensitivities=[max(0.05, min(0.95, MIKROFON["wort"] / 100))])
         self.bezeichnung = "Jarvis"
         laenge = porcupine.frame_length
 
@@ -1608,8 +1652,9 @@ class Aktivierungswort(threading.Thread):
 
         def erkannt(daten):
             werte = modell.predict(np.frombuffer(daten, dtype=np.int16))
-            schwelle = 0.65 if self.sprechend.is_set() else 0.5
-            return bool(werte) and max(werte.values()) > schwelle
+            wert = max(werte.values()) if werte else 0.0
+            MIKROFON["wert"] = max(wert, MIKROFON["wert"] * 0.9)   # fuer die Anzeige im Mikrofontest
+            return wert > wort_schwelle(self.sprechend.is_set())
 
         return 1280, erkannt, modell.reset
 
@@ -1623,12 +1668,14 @@ class Aktivierungswort(threading.Thread):
             if self.beenden.is_set():
                 break
             strom = pa.open(rate=RATE, channels=1, format=pyaudio.paInt16, input=True, frames_per_buffer=block)
-            lesen = lambda n: strom.read(n, exception_on_overflow=False)
+            lesen = lambda n: verstaerken(strom.read(n, exception_on_overflow=False))
             audio, ausgeloest = None, False
             try:
                 while self.aktiv.is_set() and not self.beenden.is_set():
                     daten = lesen(block)
-                    rauschen_nachfuehren(_lautstaerke(daten))
+                    pegel = _lautstaerke(daten)
+                    MIKROFON["pegel"] = pegel
+                    rauschen_nachfuehren(pegel)
                     if erkannt(daten):
                         ausgeloest = True
                         zuruecksetzen()
@@ -1750,6 +1797,7 @@ class App(ctk.CTk):
         except Exception as e:
             print(f"Spotify-Datei konnte nicht angelegt werden: {type(e).__name__}")
 
+        mikrofon_einstellen(cfg)
         self.assistent = Assistent(self)
         self.ui_queue = queue.Queue()
         self.anhang = None
@@ -2619,6 +2667,36 @@ class EinstellungsFenster(ctk.CTkToplevel):
         feld("stimmhoehe", "Stimmhoehe (z. B. -6Hz = etwas tiefer, +0Hz = normal)")
         feld("stimmtempo", "Sprechtempo (z. B. -5% langsamer, +10% schneller)")
 
+        ctk.CTkLabel(rahmen, text="Mikrofon", font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=8, pady=(16, 0))
+        self.mikro_regler = {}
+
+        def mikro_regler(schluessel, beschriftung, links, rechts, lo, hi, standard, einheit="%"):
+            wert = int(float(cfg.get(schluessel, standard)))
+            kopf = ctk.CTkLabel(rahmen, text=f"{beschriftung}: {wert} {einheit}", anchor="w")
+            kopf.pack(fill="x", padx=8, pady=(8, 0))
+
+            def bewegt(v, k=kopf, b=beschriftung):
+                k.configure(text=f"{b}: {int(round(v))} {einheit}")
+                self.mikro_vorschau()
+
+            r = ctk.CTkSlider(rahmen, from_=lo, to=hi, number_of_steps=(hi - lo) // 5, command=bewegt)
+            r.set(wert)
+            r.pack(fill="x", padx=8)
+            ctk.CTkLabel(rahmen, text=f"{links}  <->  {rechts}", text_color="gray", anchor="w").pack(fill="x", padx=8)
+            self.mikro_regler[schluessel] = r
+
+        mikro_regler("mikro_wort", "Empfindlichkeit 'Hey Jarvis'", "reagiert seltener (weniger Fehlausloeser)",
+                     "reagiert leichter (auch leise/weit weg)", 0, 100, 50)
+        mikro_regler("mikro_sprache", "Empfindlichkeit Spracherkennung", "nur deutliche Sprache (laute Umgebung)",
+                     "auch leise Sprache (ruhige Umgebung)", 0, 100, 50)
+        mikro_regler("mikro_verstaerkung", "Verstaerkung", "aus (100 %)", "4-fach fuer leise Mikrofone", 100, 400, 100)
+        ctk.CTkButton(rahmen, text="Mikrofon testen (Pegel anzeigen)", command=lambda: MikrofonTest(self),
+                      fg_color="#0b3a4a", hover_color="#145b73").pack(anchor="w", padx=8, pady=(10, 0))
+        ctk.CTkLabel(rahmen, text="Tipp: Reagiert er nicht auf 'Hey Jarvis', die erste Empfindlichkeit erhoehen. Springt er "
+                                  "ohne Grund an, verringern. Bricht er beim Sprechen ab, die Spracherkennung erhoehen oder "
+                                  "die Sprechpause verlaengern.", text_color="gray", anchor="w", justify="left",
+                     wraplength=480).pack(fill="x", padx=8, pady=(4, 0))
+
         self.vorlesen_var = ctk.BooleanVar(value=bool(cfg.get("sprachausgabe", True)))
         ctk.CTkCheckBox(rahmen, text="Antworten vorlesen", variable=self.vorlesen_var).pack(anchor="w", padx=8, pady=(12, 0))
         self.unterbrechen_var = ctk.BooleanVar(value=bool(cfg.get("unterbrechen", True)))
@@ -2674,6 +2752,8 @@ class EinstellungsFenster(ctk.CTkToplevel):
         cfg["stimme"] = self.stimmen_namen.get(self.stimme_var.get(), "de-DE-FlorianMultilingualNeural")
         cfg["sprachausgabe"] = bool(self.vorlesen_var.get())
         cfg["unterbrechen"] = bool(self.unterbrechen_var.get())
+        for k, r in self.mikro_regler.items():
+            cfg[k] = int(round(r.get()))
         for k, r in self.regler.items():
             cfg[k] = int(round(r.get()))
         cfg["eigene_persoenlichkeit"] = self.eigen_feld.get("1.0", "end").strip()
@@ -2698,8 +2778,104 @@ class EinstellungsFenster(ctk.CTkToplevel):
         daten, fehler = ha_anfrage(self.werte(), "GET", "/api/")
         messagebox.showinfo("Home Assistant", fehler or f"Verbunden: {daten.get('message', 'OK')}", parent=self)
 
+    def mikro_vorschau(self):
+        """Regler wirken sofort (auch ohne Speichern), damit man im Mikrofontest direkt sieht, was passiert."""
+        if getattr(self, "mikro_regler", None):
+            mikrofon_einstellen({k: r.get() for k, r in self.mikro_regler.items()})
+
     def speichern(self):
-        save_json(CONFIG_PATH, self.werte())
+        cfg = self.werte()
+        save_json(CONFIG_PATH, cfg)
+        mikrofon_einstellen(cfg)
+        self.destroy()
+
+    def destroy(self):
+        mikrofon_einstellen(load_config())   # beim Abbrechen nicht gespeicherte Regler zuruecknehmen
+        super().destroy()
+
+
+class MikrofonTest(ctk.CTkToplevel):
+    """Zeigt live den Mikrofonpegel, die Schwelle fuer Sprache und wie sicher 'Hey Jarvis' erkannt wird."""
+
+    def __init__(self, master):
+        super().__init__(master)
+        self.title("Mikrofon testen")
+        self.geometry("520x330")
+        self.transient(master)
+        self.after(150, self.lift)
+        self.laeuft = True
+        self.eigener_strom = None
+        ctk.CTkLabel(self, text="Sprich ganz normal und sag auch mal 'Hey Jarvis'. Die Regler im Einstellungsfenster "
+                                "wirken sofort.", wraplength=480, justify="left", anchor="w").pack(fill="x", padx=16, pady=(14, 8))
+        ctk.CTkLabel(self, text="Pegel (gruen = zaehlt als Sprechen)", anchor="w").pack(fill="x", padx=16)
+        self.pegel_balken = ctk.CTkProgressBar(self, height=18)
+        self.pegel_balken.pack(fill="x", padx=16, pady=(2, 2))
+        self.pegel_text = ctk.CTkLabel(self, text="", anchor="w", text_color="gray")
+        self.pegel_text.pack(fill="x", padx=16)
+        ctk.CTkLabel(self, text="'Hey Jarvis'-Erkennung", anchor="w").pack(fill="x", padx=16, pady=(12, 0))
+        self.wort_balken = ctk.CTkProgressBar(self, height=18)
+        self.wort_balken.pack(fill="x", padx=16, pady=(2, 2))
+        self.wort_text = ctk.CTkLabel(self, text="", anchor="w", text_color="gray")
+        self.wort_text.pack(fill="x", padx=16)
+        ctk.CTkButton(self, text="Schliessen", command=self.schliessen).pack(anchor="e", padx=16, pady=14)
+        self.protocol("WM_DELETE_WINDOW", self.schliessen)
+        self.pegel_balken.set(0)
+        self.wort_balken.set(0)
+        app = master.master
+        self.lauscher_aktiv = bool(getattr(app, "lauscher", None) and app.lauscher.aktiv.is_set())
+        if not self.lauscher_aktiv:
+            threading.Thread(target=self._selbst_messen, daemon=True).start()   # ohne Aktivierungswort selbst messen
+        self.aktualisieren()
+
+    def _selbst_messen(self):
+        try:
+            import pyaudio
+
+            pa = pyaudio.PyAudio()
+            strom = pa.open(rate=RATE, channels=1, format=pyaudio.paInt16, input=True, frames_per_buffer=1024)
+            self.eigener_strom = (pa, strom)
+            while self.laeuft:
+                pegel = _lautstaerke(verstaerken(strom.read(1024, exception_on_overflow=False)))
+                MIKROFON["pegel"] = pegel
+                rauschen_nachfuehren(pegel)
+        except Exception as e:
+            MIKROFON["pegel"] = -1
+            print(f"Mikrofontest: {e}")
+        finally:
+            if self.eigener_strom:
+                pa, strom = self.eigener_strom
+                strom.stop_stream()
+                strom.close()
+                pa.terminate()
+
+    def aktualisieren(self):
+        if not self.laeuft or not self.winfo_exists():
+            return
+        import math
+
+        pegel = MIKROFON["pegel"]
+        if pegel < 0:
+            self.pegel_text.configure(text="Kein Mikrofon gefunden oder kein Zugriff.")
+        else:
+            skala = lambda x: max(0.0, min(1.0, math.log10(max(x, 1.0)) / 4.0))   # 1 .. 10000 logarithmisch
+            schwelle = sprach_schwelle()
+            spricht = pegel > schwelle
+            self.pegel_balken.set(skala(pegel))
+            self.pegel_balken.configure(progress_color="#3fbf7f" if spricht else "#3aa0c8")
+            self.pegel_text.configure(text=f"Pegel {pegel:.0f}   Schwelle {schwelle:.0f}   Umgebung {UMGEBUNG['rauschen']:.0f}"
+                                           + ("   -> Sprechen erkannt" if spricht else ""))
+        if self.lauscher_aktiv:
+            wert, schwelle = MIKROFON["wert"], wort_schwelle()
+            self.wort_balken.set(min(1.0, wert))
+            self.wort_balken.configure(progress_color="#3fbf7f" if wert > schwelle else "#3aa0c8")
+            self.wort_text.configure(text=f"Sicherheit {wert:.2f}   loest aus ab {schwelle:.2f}"
+                                          + ("   -> erkannt!" if wert > schwelle else ""))
+        else:
+            self.wort_text.configure(text="Nur sichtbar, wenn 'Lauschen' im Hauptfenster eingeschaltet ist.")
+        self.after(80, self.aktualisieren)
+
+    def schliessen(self):
+        self.laeuft = False
         self.destroy()
 
 
@@ -3004,6 +3180,50 @@ def selbsttest():
         assert any(t["function"]["name"] == "persoenlichkeit_einstellen" for t in TOOLS)
 
     pruefe("Persoenlichkeit und Gedaechtnis", persoenlichkeit_test)
+
+    def mikrofon_test():
+        import array
+        import math
+
+        alt = dict(MIKROFON), dict(UMGEBUNG)
+        try:
+            mikrofon_einstellen({"mikro_wort": 50, "mikro_sprache": 50, "mikro_verstaerkung": 100})
+            assert abs(wort_schwelle() - 0.5) < 1e-9 and abs(wort_schwelle(True) - 0.65) < 1e-9
+            UMGEBUNG["rauschen"] = 100.0
+            assert abs(sprach_schwelle() - 220.0) < 1e-6
+            mikrofon_einstellen({"mikro_wort": 100, "mikro_sprache": 100})
+            assert wort_schwelle() < 0.25 and sprach_schwelle() < 150
+            mikrofon_einstellen({"mikro_wort": 0, "mikro_sprache": 0})
+            assert wort_schwelle() > 0.75 and sprach_schwelle() > 330
+
+            # leise Sprache (Pegel ca. 180) bei ruhiger Umgebung: nur mit hoher Empfindlichkeit erkannt
+            def ton(amplitude, sekunden):
+                n = int(RATE * sekunden)
+                return array.array("h", (int(amplitude * math.sin(2 * math.pi * 220 * i / RATE)) for i in range(n))).tobytes()
+            aufnahme = ton(250, 1.0) + ton(0, 2.0)
+            def leser(daten):
+                pos = [0]
+                def lesen(n):
+                    stueck = daten[pos[0]:pos[0] + 2 * n] or b"\0" * (2 * n)
+                    pos[0] += 2 * n
+                    return stueck
+                return lesen
+            for e, erwartet in ((10, False), (90, True)):
+                UMGEBUNG["rauschen"] = 60.0
+                mikrofon_einstellen({"mikro_sprache": e})
+                ergebnis = aufnehmen(leser(aufnahme), 1024, pause_s=1.0, start_timeout_s=2.5)
+                assert (ergebnis is not None) == erwartet, (e, ergebnis is not None)
+
+            # Verstaerkung: doppelt so laut, ohne Ueberlauf
+            leise = array.array("h", [1000, -1000, 30000]).tobytes()
+            laut = array.array("h", verstaerken(leise, 2.0))
+            assert list(laut) == [2000, -2000, 32767]
+            assert verstaerken(leise, 1.0) == leise
+        finally:
+            MIKROFON.update(alt[0])
+            UMGEBUNG.update(alt[1])
+
+    pruefe("Mikrofon-Empfindlichkeit", mikrofon_test)
 
     def wakeword_modell():
         from openwakeword.model import Model
