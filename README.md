@@ -19,6 +19,12 @@ Fenster steuern und Home Assistant bedienen.
 Einstellungen, dort auch „Nach Updates suchen“). Nach Bestätigung wird der Installer im Hintergrund geladen,
 Jarvis beendet, aktualisiert und neu gestartet. Einstellungen und Gedächtnis bleiben erhalten.
 
+**Zugangscode (privater Weg):** Jarvis wird über das private Projekt `TJ-Manufaktur/Jarvis-Updates` verteilt.
+Das Setup fragt bei der Erstinstallation nach einem persönlichen Zugangscode und speichert ihn in
+`%LOCALAPPDATA%\Jarvis\zugangscode.txt`. Updates laufen danach ohne Nachfrage. Code ändern: Einstellungen →
+„Zugangscode für Updates“. Ein gesperrter Code bekommt keine Updates mehr, Jarvis läuft aber weiter.
+Einrichtung für den Betreiber: siehe `VERTEILUNG.md`.
+
 **Per Befehl:** „Hey Jarvis, update dich“ installiert eine neue Version sofort (ohne Rückfrage) und startet neu.
 „Such nach Updates“ bzw. „Welche Version hast du?“ schaut nur nach. „Starte neu“ startet Jarvis neu.
 

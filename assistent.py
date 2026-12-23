@@ -28,7 +28,7 @@ import customtkinter as ctk
 from tkinter import filedialog, messagebox
 
 APP_NAME = "Jarvis"
-APP_VERSION = "1.7.0"
+APP_VERSION = "1.8.0"
 
 
 def ressource(name):
@@ -354,6 +354,7 @@ def ha_geschuetzt(domain, service, entity_id):
 # Chatverlauf oder Antworten landen.
 
 SPOTIFY_DATEI = "spotify_config.json"
+GEHEIME_DATEIEN = {SPOTIFY_DATEI, "spotify_token.json", "chatgpt_token.json", "zugangscode.txt"}
 
 
 def spotify_pfad():
@@ -519,7 +520,7 @@ def datei_lesen(pfad):
         return f"Datei nicht gefunden: {p}"
     if p.is_dir():
         return ordner_auflisten(str(p))
-    if p.resolve().name.lower() == SPOTIFY_DATEI:  # Inhalt darf nie an die KI oder in den Chat
+    if p.resolve().name.lower() in GEHEIME_DATEIEN:  # Inhalt darf nie an die KI oder in den Chat
         return "Diese Datei enthaelt geheime Zugangsdaten und wird nicht gelesen."
     endung = p.suffix.lower()
     try:
@@ -2561,6 +2562,8 @@ class App(ctk.CTk):
             except Exception as e:
                 if not still:
                     self.im_ui(lambda f=e: messagebox.showerror(APP_NAME, f"Update-Pruefung fehlgeschlagen: {f}", parent=self))
+                elif isinstance(e, updater.ZugangFehler):
+                    self.status(str(e))
                 return
             self.im_ui(lambda: self._update_gefunden(info, still))
 
@@ -4242,6 +4245,7 @@ class EinstellungsFenster(ctk.CTkToplevel):
         self.update_var = ctk.BooleanVar(value=bool(cfg.get("auto_update", True)))
         ctk.CTkCheckBox(rahmen, text="Beim Start automatisch nach Updates suchen (GitHub)",
                         variable=self.update_var).pack(anchor="w", padx=8, pady=(10, 0))
+        self.zugang_bereich(rahmen)
 
         ctk.CTkButton(rahmen, text="Skills - selbst gelernte Faehigkeiten (an/aus, loeschen)",
                       command=master.skills_zeigen).pack(anchor="w", padx=8, pady=(14, 0))
@@ -4282,6 +4286,59 @@ class EinstellungsFenster(ctk.CTkToplevel):
         ctk.CTkButton(knoepfe2, text="Skills", width=70, fg_color="#0b3a4a", hover_color="#145b73",
                       command=master.skills_zeigen).pack(side="left", padx=6)
         ctk.CTkLabel(knoepfe2, text=f"Version {APP_VERSION}", text_color="gray").pack(side="right")
+
+    def zugang_bereich(self, rahmen):
+        """Zugangscode fuer Updates aus dem privaten Projekt. Wird nur in zugangscode.txt gespeichert."""
+        import updater
+
+        ctk.CTkLabel(rahmen, text="Zugangscode fuer Updates", anchor="w").pack(fill="x", padx=8, pady=(10, 0))
+        zeile = ctk.CTkFrame(rahmen, fg_color="transparent")
+        zeile.pack(fill="x", padx=8)
+        self.zugang_feld = ctk.CTkEntry(zeile, show="*", placeholder_text="github_pat_...")
+        self.zugang_feld.pack(side="left", fill="x", expand=True)
+        ctk.CTkButton(zeile, text="Pruefen + speichern", width=150, command=self.zugang_speichern).pack(side="left", padx=(6, 0))
+        ctk.CTkButton(zeile, text="Entfernen", width=80, fg_color="#5a1f1f", hover_color="#7a2a2a",
+                      command=self.zugang_entfernen).pack(side="left", padx=(6, 0))
+        vorhanden = updater.code_lesen()
+        self.zugang_status = ctk.CTkLabel(
+            rahmen, anchor="w", justify="left", wraplength=480, text_color="gray",
+            text=(f"Gespeichert: {updater.code_anzeigen(vorhanden)}" if vorhanden else
+                  "Kein Code gespeichert - Updates kommen aus dem oeffentlichen Projekt, solange es das gibt."))
+        self.zugang_status.pack(fill="x", padx=8)
+
+    def zugang_speichern(self):
+        import updater
+
+        code = self.zugang_feld.get().strip()
+        if not code:
+            self.zugang_status.configure(text="Bitte zuerst den Code eingeben.", text_color="#e0a040")
+            return
+        self.zugang_status.configure(text="Pruefe ...", text_color="gray")
+
+        def pruefen():
+            ok, text = updater.code_pruefen(code)
+            if ok:
+                updater.code_speichern(code)
+
+            def zeigen():
+                if not self.winfo_exists():
+                    return
+                self.zugang_status.configure(text=text if not ok else f"{text} ({updater.code_anzeigen(code)})",
+                                             text_color="#3fbf7f" if ok else "#e06060")
+                if ok:
+                    self.zugang_feld.delete(0, "end")
+
+            self.master.im_ui(zeigen)
+
+        threading.Thread(target=pruefen, daemon=True).start()
+
+    def zugang_entfernen(self):
+        import updater
+
+        if updater.code_lesen() and messagebox.askyesno(APP_NAME, "Zugangscode entfernen? Ohne Code bekommt Jarvis "
+                                                                    "keine Updates aus dem privaten Projekt.", parent=self):
+            updater.code_loeschen()
+            self.zugang_status.configure(text="Zugangscode entfernt.", text_color="gray")
 
     def chatgpt_zustand_zeigen(self, text=None):
         if text is None:
@@ -4877,6 +4934,65 @@ def selbsttest():
         assert any(t["function"]["name"] == "skills_verwalten" for t in TOOLS)
 
     pruefe("Skills: selbst bauen, testen, an/aus (lokal)", ausbau_test)
+
+    def zugang_test():
+        """Zugangscode fuer Updates: speichern, nie an die KI, private Update-Pruefung mit nachgebauter GitHub-API."""
+        import updater
+
+        class Antwort:
+            def __init__(self, status, daten=None):
+                self.status_code, self._daten = status, daten or {}
+
+            def json(self):
+                return self._daten
+
+        alt_env, alt_api = os.environ.get("LOCALAPPDATA"), updater._api
+        with tempfile.TemporaryDirectory() as ordner:
+            os.environ["LOCALAPPDATA"] = ordner
+            try:
+                assert updater.code_lesen() == ""
+                updater.code_speichern("  github_pat_TESTCODE1234567890abcd  ")
+                assert updater.code_lesen() == "github_pat_TESTCODE1234567890abcd"
+                assert updater.code_anzeigen(updater.code_lesen()) == "github_pat_...abcd"
+                assert "nicht gelesen" in datei_lesen(updater.code_pfad())
+                antworten = {}
+                updater._api = lambda url, code, **k: antworten[url.rsplit("/", 1)[-1]]
+                antworten.update(latest=Antwort(200, {"tag_name": "v9.9.9", "assets": [
+                    {"name": "Jarvis-Setup.exe", "url": "https://api.github.com/x/1"},
+                    {"name": "Jarvis-Setup.exe.sha256", "url": "https://api.github.com/x/2"}]}))
+                info = updater.check("1.0.0")
+                assert info["privat"] and info["available"] and info["latest"] == "9.9.9" and info["setup_url"].endswith("/1")
+                antworten["latest"] = Antwort(401)
+                try:
+                    updater.check("1.0.0")
+                    raise AssertionError("gesperrter Code nicht erkannt")
+                except updater.ZugangFehler:
+                    pass
+                antworten.update(latest=Antwort(404))
+                antworten[updater.UPDATE_REPO.rsplit("/", 1)[-1]] = Antwort(404)
+                assert updater.code_pruefen("x")[0] is False
+                try:
+                    updater._check_privat("1.0.0", "x")
+                    raise AssertionError("ungueltiger Code nicht erkannt")
+                except updater.ZugangFehler:
+                    pass
+                antworten[updater.UPDATE_REPO.rsplit("/", 1)[-1]] = Antwort(200)
+                try:
+                    updater._check_privat("1.0.0", "x")
+                    raise AssertionError("leeres Update-Projekt nicht erkannt")
+                except updater.KeineVersion:
+                    pass
+                assert updater.code_pruefen("x")[0] is True
+                updater.code_loeschen()
+                assert updater.code_lesen() == ""
+            finally:
+                updater._api = alt_api
+                if alt_env is None:
+                    os.environ.pop("LOCALAPPDATA", None)
+                else:
+                    os.environ["LOCALAPPDATA"] = alt_env
+
+    pruefe("Zugangscode fuer Updates (privates Update-Projekt)", zugang_test)
 
     def sync_test():
         text = "Angenehme 21,5 Grad, Sir. Die Heizung laeuft."

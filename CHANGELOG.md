@@ -1,5 +1,12 @@
 # Änderungen
 
+## 1.8.0
+- Verteilung nur auf Einladung: Updates können aus einem privaten GitHub-Projekt kommen, jede Person bekommt einen eigenen Zugangscode
+- Setup fragt bei der Erstinstallation nach dem Code und prüft ihn, Updates laufen danach ohne Nachfrage
+- Einstellungen: Zugangscode für Updates eintragen, prüfen, entfernen
+- Gesperrte oder fehlende Codes werden verständlich gemeldet, Jarvis läuft weiter
+- Zugangsdaten-Dateien (Zugangscode, Spotify, ChatGPT) kann die KI nicht lesen
+
 ## 1.7.0
 - Selbst-Ausbau neu: Jarvis lernt neue Fähigkeiten als lokale Skills im Installationsordner unter Skills
 - Grundfunktionen kommen nur noch von GitHub, selbst gebaute Skills werden nie hochgeladen

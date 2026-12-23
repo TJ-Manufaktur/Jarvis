@@ -2,6 +2,10 @@
 #   - Jarvis-app.zip   (das Programm, wird vom Installer heruntergeladen)
 #   - Jarvis-Setup.exe (Web-Installer, auch für Updates)
 # und veröffentlicht beides als GitHub-Release "v<Version>".
+#
+# Privater Weg: Ist das Secret UPDATES_TOKEN gesetzt (Schlüssel mit Contents: Read and write auf
+# TJ-Manufaktur/Jarvis-Updates), landen die Releases dort und das Setup fragt nach dem Zugangscode.
+# Ohne das Secret: wie bisher öffentlich in diesem Projekt.
 name: Release
 
 on:
@@ -11,6 +15,9 @@ on:
 
 permissions:
   contents: write
+
+env:
+  UPDATES_REPO: TJ-Manufaktur/Jarvis-Updates
 
 jobs:
   build:
@@ -27,11 +34,21 @@ jobs:
           $v = [regex]::Match((Get-Content assistent.py -Raw), 'APP_VERSION\s*=\s*"([^"]+)"').Groups[1].Value
           if (-not $v) { throw "APP_VERSION nicht gefunden" }
           "version=$v" >> $env:GITHUB_OUTPUT
-          gh release view "v$v" --repo $env:GITHUB_REPOSITORY 2>$null
+          if ($env:UPDATES_TOKEN) {
+            $ziel = $env:UPDATES_REPO; $env:GH_TOKEN = $env:UPDATES_TOKEN
+            "privat=true" >> $env:GITHUB_OUTPUT
+            Write-Host "Privater Weg: Releases gehen nach $ziel"
+          } else {
+            $ziel = $env:GITHUB_REPOSITORY
+            "privat=false" >> $env:GITHUB_OUTPUT
+          }
+          "ziel=$ziel" >> $env:GITHUB_OUTPUT
+          gh release view "v$v" --repo $ziel 2>$null
           if ($LASTEXITCODE -eq 0) { "exists=true" >> $env:GITHUB_OUTPUT; Write-Host "Release v$v existiert schon - nichts zu tun." }
           else { "exists=false" >> $env:GITHUB_OUTPUT; $global:LASTEXITCODE = 0 }
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          UPDATES_TOKEN: ${{ secrets.UPDATES_TOKEN }}
 
       - uses: actions/setup-python@v6
         if: steps.ver.outputs.exists == 'false'
@@ -82,16 +99,33 @@ jobs:
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; }
           if (-not (Test-Path $iscc)) { $iscc = "$env:ProgramFiles\Inno Setup 6\ISCC.exe" }
-          & $iscc "/DSetupVersion=${{ steps.ver.outputs.version }}" "installer\Jarvis-Setup.iss"
+          $zusatz = @()
+          if ("${{ steps.ver.outputs.privat }}" -eq "true") { $zusatz = @("/DMitCode", "/DRepo=$env:UPDATES_REPO") }
+          & $iscc "/DSetupVersion=${{ steps.ver.outputs.version }}" @zusatz "installer\Jarvis-Setup.iss"
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup fehlgeschlagen" }
           Copy-Item "dist-installer\Jarvis-Setup.exe" "release\"
           $h = (Get-FileHash "release\Jarvis-Setup.exe" -Algorithm SHA256).Hash.ToLower()
           "$h  Jarvis-Setup.exe" | Out-File -Encoding ascii -NoNewline "release\Jarvis-Setup.exe.sha256"
 
+      - name: Installer-Variante mit Zugangscode bauen (nur zum Testen)
+        if: steps.ver.outputs.exists == 'false' && steps.ver.outputs.privat == 'false'
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { $iscc = "$env:ProgramFiles\Inno Setup 6\ISCC.exe" }
+          & $iscc "/DSetupVersion=${{ steps.ver.outputs.version }}" /DMitCode "/DRepo=${{ github.repository }}" "/O$env:GITHUB_WORKSPACE\mitcode" "installer\Jarvis-Setup.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup (Variante mit Zugangscode) fehlgeschlagen" }
+
+      - uses: actions/upload-artifact@v4
+        if: steps.ver.outputs.exists == 'false' && steps.ver.outputs.privat == 'false'
+        with:
+          name: setup-mitcode
+          path: mitcode/Jarvis-Setup.exe
+          retention-days: 3
+
       - name: Release veröffentlichen
         if: steps.ver.outputs.exists == 'false'
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ steps.ver.outputs.privat == 'true' && secrets.UPDATES_TOKEN || secrets.GITHUB_TOKEN }}
         run: |
           $v = "${{ steps.ver.outputs.version }}"
           $notes = "Jarvis $v`n`nNeu installieren: Jarvis-Setup.exe herunterladen und starten.`nBestehende Installationen aktualisieren sich beim Programmstart."
@@ -99,7 +133,7 @@ jobs:
             $section = (Get-Content CHANGELOG.md -Raw) -split "(?m)^## " | Where-Object { $_ -match "^\[?$([regex]::Escape($v))" } | Select-Object -First 1
             if ($section) { $notes = ($section -replace "^[^\n]*\n", "").Trim() }
           }
-          gh release create "v$v" release\* --repo $env:GITHUB_REPOSITORY --title "Jarvis $v" --notes "$notes"
+          gh release create "v$v" release\* --repo "${{ steps.ver.outputs.ziel }}" --title "Jarvis $v" --notes "$notes"
 
   # Prüft das veröffentlichte Release so, wie du es bekommst:
   # Installer von GitHub laden, still installieren, installierte .exe testen, Update-Erkennung testen.
@@ -109,17 +143,28 @@ jobs:
     defaults:
       run:
         shell: pwsh
+    env:
+      UPDATES_TOKEN: ${{ secrets.UPDATES_TOKEN }}
+      GH_TOKEN: ${{ secrets.UPDATES_TOKEN || secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v5
       - name: Installer von GitHub laden und still installieren
         run: |
-          $url = "https://github.com/${{ github.repository }}/releases/latest/download/Jarvis-Setup.exe"
-          Invoke-WebRequest $url -OutFile "$env:TEMP\setup.exe"
-          $p = Start-Process "$env:TEMP\setup.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/LOG=$env:TEMP\setup.log" -PassThru
+          $argumente = @("/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/LOG=$env:TEMP\setup.log")
+          if ($env:UPDATES_TOKEN) {
+            gh release download --repo $env:UPDATES_REPO --pattern "Jarvis-Setup.exe" --dir $env:TEMP --clobber
+            Move-Item "$env:TEMP\Jarvis-Setup.exe" "$env:TEMP\setup.exe" -Force
+            $argumente += "/CODE=$env:UPDATES_TOKEN"
+          } else {
+            $url = "https://github.com/${{ github.repository }}/releases/latest/download/Jarvis-Setup.exe"
+            Invoke-WebRequest $url -OutFile "$env:TEMP\setup.exe"
+          }
+          $p = Start-Process "$env:TEMP\setup.exe" -ArgumentList $argumente -PassThru
           if (-not $p.WaitForExit(600000)) { throw "Installer hängt" }
           Get-Content "$env:TEMP\setup.log" -Tail 25
           $exe = "$env:LOCALAPPDATA\Programs\Jarvis\Jarvis.exe"
           if ($p.ExitCode -ne 0 -or -not (Test-Path $exe)) { throw "Installation fehlgeschlagen (Code $($p.ExitCode))" }
+          if ($env:UPDATES_TOKEN -and -not (Test-Path "$env:LOCALAPPDATA\Jarvis\zugangscode.txt")) { throw "Zugangscode wurde nicht gespeichert" }
           if (-not (Test-Path "$env:USERPROFILE\Desktop\Jarvis.lnk") -and -not (Test-Path "$env:PUBLIC\Desktop\Jarvis.lnk")) { Write-Host "Hinweis: Desktop-Verknüpfung im Testlauf nicht gefunden" }
           Get-Process Jarvis -ErrorAction SilentlyContinue | Stop-Process -Force
       - name: Installierte Version testen
@@ -129,10 +174,53 @@ jobs:
           if (-not $p.WaitForExit(300000)) { throw "Selbsttest hängt" }
           Get-Content "$env:TEMP\jarvis_selftest.txt"
           if ($p.ExitCode -ne 0) { throw "Selbsttest der installierten Version fehlgeschlagen" }
+      - uses: actions/download-artifact@v4
+        if: env.UPDATES_TOKEN == ''
+        continue-on-error: true
+        with:
+          name: setup-mitcode
+          path: mitcode
+      - name: Setup mit Zugangscode testen (falscher und richtiger Code)
+        if: env.UPDATES_TOKEN == '' && hashFiles('mitcode/Jarvis-Setup.exe') != ''
+        run: |
+          $datei = "$env:LOCALAPPDATA\Jarvis\zugangscode.txt"
+          Remove-Item $datei -ErrorAction SilentlyContinue
+          $p = Start-Process "mitcode\Jarvis-Setup.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/CODE=falsch","/LOG=$env:TEMP\falsch.log" -PassThru
+          if (-not $p.WaitForExit(300000)) { throw "Setup haengt (falscher Code)" }
+          Write-Host "Falscher Code: Exitcode $($p.ExitCode)"
+          if (Test-Path $datei) { throw "Falscher Code wurde angenommen" }
+          $p = Start-Process "mitcode\Jarvis-Setup.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/CODE=$env:GH_TOKEN","/LOG=$env:TEMP\richtig.log" -PassThru
+          if (-not $p.WaitForExit(600000)) { throw "Setup haengt (richtiger Code)" }
+          Get-Content "$env:TEMP\richtig.log" -Tail 15
+          if ($p.ExitCode -ne 0 -or -not (Test-Path $datei) -or -not (Test-Path "$env:LOCALAPPDATA\Programs\Jarvis\Jarvis.exe")) { throw "Setup mit Zugangscode fehlgeschlagen (Code $($p.ExitCode))" }
+          Get-Process Jarvis -ErrorAction SilentlyContinue | Stop-Process -Force
+          Write-Host "Setup mit Zugangscode ok"
+      - name: Download mit Zugangscode testen (Setup-Skript, Windows PowerShell 5.1)
+        run: |
+          $repo = if ($env:UPDATES_TOKEN) { $env:UPDATES_REPO } else { "${{ github.repository }}" }
+          $ziel = New-Item -ItemType Directory -Force "$env:TEMP\zugangtest"
+          $env:GH_TOKEN | Out-File -Encoding ascii -NoNewline "$ziel\code.txt"
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File installer\zugang.ps1 -Aktion laden -CodeDatei "$ziel\code.txt" -Ziel $ziel -Repo $repo
+          if ($LASTEXITCODE -ne 0) { Get-Content "$ziel\fehler.txt"; throw "zugang.ps1 laden fehlgeschlagen ($LASTEXITCODE)" }
+          $erwartet = (Get-Content "$ziel\Jarvis-app.zip.sha256").Split(" ")[0]
+          $echt = (Get-FileHash "$ziel\Jarvis-app.zip" -Algorithm SHA256).Hash.ToLower()
+          if ($erwartet -ne $echt) { throw "Pruefsumme stimmt nicht" }
+          "ungueltig" | Out-File -Encoding ascii -NoNewline "$ziel\code.txt"
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File installer\zugang.ps1 -Aktion pruefen -CodeDatei "$ziel\code.txt" -Ziel $ziel -Repo $repo
+          if ($LASTEXITCODE -ne 2) { throw "Ungueltiger Code wurde nicht erkannt ($LASTEXITCODE)" }
+          $global:LASTEXITCODE = 0
+          Write-Host "Setup-Download mit Zugangscode ok, ungueltiger Code wird abgelehnt"
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - name: Update-Erkennung testen
         run: |
-          python -c "import updater as u; r=u.check('0.0.1'); print(r['latest'], r['available'], r['setup_url']); assert r['available'] and r['setup_url']; assert not u.check(r['latest'])['available']; print('Update-Erkennung ok')"
-          python -c "import updater as u; p=u.download_setup(u.check('0.0.1')); print('Download + Prüfsumme ok:', p)"
+          pip install -q requests
+          if (-not $env:UPDATES_TOKEN) {
+            python -c "import updater as u; r=u.check('0.0.1'); print(r['latest'], r['available'], r['setup_url']); assert r['available'] and r['setup_url']; assert not u.check(r['latest'])['available']; print('Update-Erkennung oeffentlich ok')"
+            python -c "import updater as u; p=u.download_setup(u.check('0.0.1')); print('Download + Prüfsumme ok:', p)"
+            $env:JARVIS_UPDATE_REPO = "${{ github.repository }}"
+          }
+          New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\Jarvis" | Out-Null
+          $env:GH_TOKEN | Out-File -Encoding ascii -NoNewline "$env:LOCALAPPDATA\Jarvis\zugangscode.txt"
+          python -c "import updater as u; r=u.check('0.0.1'); assert r.get('privat') and r['available'], r; p=u.download_setup(r); print('Update mit Zugangscode ok:', r['latest'], p)"

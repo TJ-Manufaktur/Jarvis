@@ -26,7 +26,9 @@ Persönlicher KI-Desktop-Assistent für Windows (nur privater Gebrauch). Sprache
   Werkzeuge pruefen, an/aus (`skills_aus`), Ausfuehren mit `SkillHelfer` als `jarvis`-Objekt. Menue: `SkillsFenster`.
 - `selbstausbau.py` – baut Skills mit der eingestellten KI, testet sie per `--skilltest` im eigenen Prozess.
   Aendert nie den Kern und laedt nichts hoch. Nicht ohne Auftrag ändern.
-- `updater.py` – Update über GitHub-Releases. Nicht ohne Auftrag ändern.
+- `updater.py` – Update über GitHub-Releases. Mit Zugangscode (`%LOCALAPPDATA%\Jarvis\zugangscode.txt`) aus dem privaten
+  Projekt `TJ-Manufaktur/Jarvis-Updates` per API, sonst öffentlich. Der Code darf nie an die KI (`GEHEIME_DATEIEN`).
+  `installer/zugang.ps1` lädt im Setup mit dem Code. Nicht ohne Auftrag ändern.
 - `installer/`, `.github/workflows/release.yml` – Installer und Release-Bau. Nicht ohne Auftrag ändern.
 
 ## Regeln
