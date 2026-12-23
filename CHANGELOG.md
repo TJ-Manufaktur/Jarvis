@@ -1,5 +1,12 @@
 # Änderungen
 
+## 1.4.0
+- Neuer KI-Anbieter: ChatGPT über das eigene Plus/Pro-Abo – offiziell über OpenAIs „Sign in with ChatGPT“, ohne API-Schlüssel
+- Einstellungen: „Mit ChatGPT verbinden“, „Testen“, „Trennen“ (widerruft den Zugang bei OpenAI); schnelles Modell wird automatisch gewählt
+- Alle Funktionen (Werkzeuge, Bildschirm ansehen, Smart Home, Spotify, Timer …) laufen auch mit ChatGPT
+- Hintergrund-Nutzung des ChatGPT-Abos (Kennenlernen) nur mit ausdrücklicher Zustimmung
+- Verständliche Meldungen bei aufgebrauchtem ChatGPT-Kontingent oder fehlendem Plus/Pro
+
 ## 1.3.1
 - Spotify: Suche ohne den veralteten Parameter market=from_token (Ursache für „fehlende Berechtigung“); lehnt Spotify Zusatzangaben ab, sucht Jarvis automatisch einfacher
 - Spotify: klare Meldung mit Anleitung, falls wirklich eine Berechtigung fehlt oder das Konto in der Entwickler-App nicht eingetragen ist

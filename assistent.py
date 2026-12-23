@@ -28,7 +28,7 @@ import customtkinter as ctk
 from tkinter import filedialog, messagebox
 
 APP_NAME = "Jarvis"
-APP_VERSION = "1.3.1"
+APP_VERSION = "1.4.0"
 
 
 def ressource(name):
@@ -57,8 +57,10 @@ ANBIETER = {
                "llama3.1", "Ollama (lokal auf dem PC, kostenlos, kein Schluessel)"),
     "claude_abo": ("claude-code", "haiku",
                    "Claude ueber dein Claude-Abo (Claude Code installiert und angemeldet)"),
+    "chatgpt_abo": ("chatgpt", "",
+                    "ChatGPT ueber dein Plus/Pro-Abo (offiziell, ohne Schluessel)"),
 }
-OHNE_SCHLUESSEL = {"ollama", "claude_abo"}
+OHNE_SCHLUESSEL = {"ollama", "claude_abo", "chatgpt_abo"}
 
 DEFAULT_CONFIG = {
     "anbieter": "gemini",
@@ -86,7 +88,8 @@ DEFAULT_CONFIG = {
     "mikro_wort": 50,            # Empfindlichkeit Aktivierungswort: 0 = reagiert selten, 100 = reagiert sehr leicht
     "mikro_sprache": 50,         # Empfindlichkeit Spracherkennung: 0 = nur laute Sprache, 100 = auch leise Sprache
     "mikro_verstaerkung": 100,   # digitale Verstaerkung in Prozent (100 = aus, bis 400 fuer leise Mikrofone)
-    "stimmerkennung": True,      # an der Stimme erkennen, wer spricht (wenn Stimmprofile angelernt sind)
+    "stimmerkennung": True,
+    "chatgpt_hintergrund": False,  # ChatGPT-Abo auch im Hintergrund nutzen (Lernen) - nur mit Zustimmung (OpenAI-Regel)      # an der Stimme erkennen, wer spricht (wenn Stimmprofile angelernt sind)
     "wetter_ort": "",            # Ort fuer Wetter und Briefing (pro Profil)
     "ha_person": "",             # Home-Assistant-Person fuer die Begruessung beim Heimkommen (pro Profil)
     "pin_hash": "",              # Sprach-PIN fuer Schloss/Alarm (nur als Pruefwert gespeichert)
@@ -254,6 +257,38 @@ def letztes_gespraech_speichern(profil, text):
 
     if profil and profil != stimmprofile.GAST and text:
         save_json(letztes_gespraech_pfad(profil), {"datum": dt.datetime.now().isoformat(timespec="minutes"), "text": text})
+
+
+# ---------------------------------------------------------------- ChatGPT ueber das Plus/Pro-Abo
+
+_CHATGPT = {"obj": None}
+
+
+def chatgpt_client():
+    import chatgpt_abo
+
+    if _CHATGPT["obj"] is None:
+        _CHATGPT["obj"] = chatgpt_abo.ChatGPTAbo(daten_ordner() / "chatgpt_token.json")
+    return _CHATGPT["obj"]
+
+
+def chatgpt_anfrage(cfg, nachrichten, werkzeuge=True):
+    import chatgpt_abo
+
+    client = chatgpt_client()
+    try:
+        modell = (cfg.get("model") or "").strip()
+        if not modell or modell in {v[1] for v in ANBIETER.values() if v[1]}:
+            modell = client.standardmodell()
+            basis = load_json(CONFIG_PATH, {})
+            if basis.get("anbieter") == "chatgpt_abo":
+                basis["model"] = modell
+                save_json(CONFIG_PATH, basis)
+        return client.anfrage(modell, nachrichten, TOOLS if werkzeuge else None)
+    except chatgpt_abo.ChatGPTFehler as e:
+        raise RuntimeError(str(e))
+    except requests.exceptions.Timeout:
+        raise RuntimeError("ChatGPT antwortet nicht (Zeitlimit). Bitte nochmal versuchen.")
 
 
 # ---------------------------------------------------------------- Sprach-PIN (bleibt lokal, geht nie an die KI)
@@ -1255,6 +1290,8 @@ class Assistent:
         anbieter = cfg.get("anbieter", "openrouter")
         if anbieter == "claude_abo":
             return claude_abo_anfrage(cfg, nachrichten, werkzeuge)
+        if anbieter == "chatgpt_abo":
+            return chatgpt_anfrage(cfg, nachrichten, werkzeuge)
         adresse = ANBIETER.get(anbieter, ANBIETER["openrouter"])[0]
         nutzlast = {"model": cfg["model"], "messages": nachrichten}
         if werkzeuge:
@@ -1380,6 +1417,8 @@ class Assistent:
         cfg = load_config()
         if not cfg.get("auto_lernen", True):
             return []
+        if cfg.get("anbieter") == "chatgpt_abo" and not cfg.get("chatgpt_hintergrund"):
+            return []   # OpenAI-Regel: Hintergrund-Nutzung des ChatGPT-Abos nur mit ausdruecklicher Zustimmung
         profil = profil or profile().aktiv
         eigener = verlauf is None
         verlauf = list(self.verlauf if eigener else verlauf)
@@ -3677,7 +3716,28 @@ class EinstellungsFenster(ctk.CTkToplevel):
         self.anbieter_var = ctk.StringVar(value=ANBIETER.get(cfg.get("anbieter", "gemini"), ANBIETER["gemini"])[2])
         ctk.CTkOptionMenu(rahmen, values=[v[2] for v in ANBIETER.values()], variable=self.anbieter_var,
                           command=self.anbieter_gewechselt).pack(fill="x", padx=8)
-        feld("api_key", "API-Schluessel (bei Ollama leer lassen)", geheim=True)
+        feld("api_key", "API-Schluessel (bei Ollama, Claude-Abo und ChatGPT-Abo leer lassen)", geheim=True)
+        chatgpt_rahmen = ctk.CTkFrame(rahmen)
+        chatgpt_rahmen.pack(fill="x", padx=8, pady=(8, 0))
+        ctk.CTkLabel(chatgpt_rahmen, text="ChatGPT-Abo (Plus oder Pro): einmal anmelden, dann nutzt Jarvis dein Abo - "
+                                          "ohne API-Schluessel. Mit ChatGPT Free bitte Gemini waehlen (kostenlos).",
+                     anchor="w", justify="left", wraplength=470).pack(fill="x", padx=8, pady=(6, 2))
+        self.chatgpt_zustand = ctk.CTkLabel(chatgpt_rahmen, text="", anchor="w", justify="left", wraplength=470, text_color="gray")
+        self.chatgpt_zustand.pack(fill="x", padx=8)
+        knoepfe = ctk.CTkFrame(chatgpt_rahmen, fg_color="transparent")
+        knoepfe.pack(fill="x", padx=8, pady=6)
+        ctk.CTkButton(knoepfe, text="Mit ChatGPT verbinden", command=self.chatgpt_verbinden).pack(side="left")
+        ctk.CTkButton(knoepfe, text="Testen", width=80, fg_color="#0b3a4a", hover_color="#145b73",
+                      command=self.chatgpt_testen).pack(side="left", padx=6)
+        ctk.CTkButton(knoepfe, text="Trennen", width=80, fg_color="#5a1f1f", hover_color="#7a2a2a",
+                      command=self.chatgpt_trennen).pack(side="left")
+        self.chatgpt_hintergrund_var = ctk.BooleanVar(value=bool(cfg.get("chatgpt_hintergrund", False)))
+        ctk.CTkCheckBox(chatgpt_rahmen, text="Auch im Hintergrund nutzen erlauben", variable=self.chatgpt_hintergrund_var
+                        ).pack(anchor="w", padx=8)
+        ctk.CTkLabel(chatgpt_rahmen, text="Fuer Kennenlernen und Gespraechszusammenfassung. Ohne dieses Haekchen nutzt Jarvis "
+                                          "dein ChatGPT-Abo nur, wenn du ihn ansprichst.", text_color="gray", anchor="w",
+                     justify="left", wraplength=470).pack(fill="x", padx=8, pady=(0, 8))
+        self.chatgpt_zustand_zeigen()
 
         ctk.CTkLabel(rahmen, text="Persoenlichkeit", font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=8, pady=(16, 0))
         self.regler = {}
@@ -3701,7 +3761,7 @@ class EinstellungsFenster(ctk.CTkToplevel):
         self.eigen_feld.insert("1.0", cfg.get("eigene_persoenlichkeit", ""))
         self.eigen_feld.pack(fill="x", padx=8)
         self.lernen_var = ctk.BooleanVar(value=bool(cfg.get("auto_lernen", True)))
-        ctk.CTkCheckBox(rahmen, text="Mich automatisch aus Gespraechen kennenlernen (Gedaechtnis-Fenster zeigt alles)",
+        ctk.CTkCheckBox(rahmen, text="Mich automatisch aus Gespraechen kennenlernen",
                         variable=self.lernen_var).pack(anchor="w", padx=8, pady=(10, 0))
         self.neugier_var = ctk.BooleanVar(value=bool(cfg.get("neugierig", True)))
         ctk.CTkCheckBox(rahmen, text="Neugierig sein (stellt ab und zu eine Rueckfrage ueber mich)",
@@ -3811,6 +3871,60 @@ class EinstellungsFenster(ctk.CTkToplevel):
                       command=lambda: master.update_pruefen(still=False)).pack(side="left")
         ctk.CTkLabel(knoepfe2, text=f"Version {APP_VERSION}", text_color="gray").pack(side="right")
 
+    def chatgpt_zustand_zeigen(self, text=None):
+        if text is None:
+            c = chatgpt_client()
+            text = (f"Status: verbunden als {c.email or 'ChatGPT-Konto'}." if c.verbunden else "Status: nicht verbunden.")
+        self.chatgpt_zustand.configure(text=text)
+
+    def _chatgpt_spaeter(self, text):
+        def zeigen():
+            if self.winfo_exists():
+                self.chatgpt_zustand_zeigen(text)
+        self.master.im_ui(zeigen)
+
+    def chatgpt_verbinden(self):
+        import webbrowser
+
+        self.chatgpt_zustand_zeigen("Browser geoeffnet - bitte bei ChatGPT anmelden und der Nutzung deines Plans zustimmen ...")
+
+        def arbeiten():
+            try:
+                client = chatgpt_client()
+                client.anmelden(webbrowser.open)
+                nur_fuer_mich(client.pfad)
+                modell = client.standardmodell()
+                text = f"Verbunden als {client.email}. Modell: {modell}. Jetzt oben 'ChatGPT ueber dein Plus/Pro-Abo' waehlen und speichern."
+                self.master.im_ui(lambda: self.winfo_exists() and (
+                    self.anbieter_var.set(ANBIETER["chatgpt_abo"][2]), self.felder["model"].delete(0, "end"),
+                    self.felder["model"].insert(0, modell)))
+            except Exception as e:
+                text = f"Verbinden fehlgeschlagen: {e}"
+            self._chatgpt_spaeter(text)
+
+        threading.Thread(target=arbeiten, daemon=True).start()
+
+    def chatgpt_testen(self):
+        self.chatgpt_zustand_zeigen("Teste ...")
+
+        def arbeiten():
+            try:
+                client = chatgpt_client()
+                modell = self.felder["model"].get().strip() if self.anbieter_var.get() == ANBIETER["chatgpt_abo"][2] else ""
+                modell = modell or client.standardmodell()
+                antwort = client.anfrage(modell, [{"role": "user", "content": "Antworte nur mit: Verbindung steht."}])
+                text = f"Test ok ({modell}): {(antwort.get('content') or '').strip()[:80]}"
+            except Exception as e:
+                text = f"Test fehlgeschlagen: {e}"
+            self._chatgpt_spaeter(text)
+
+        threading.Thread(target=arbeiten, daemon=True).start()
+
+    def chatgpt_trennen(self):
+        def arbeiten():
+            self._chatgpt_spaeter(chatgpt_client().trennen())
+        threading.Thread(target=arbeiten, daemon=True).start()
+
     def anbieter_gewechselt(self, anzeige):
         schluessel = self.anbieter_namen.get(anzeige, "gemini")
         modell = self.felder["model"]
@@ -3822,6 +3936,7 @@ class EinstellungsFenster(ctk.CTkToplevel):
         for k, e in self.felder.items():
             cfg[k] = e.get().strip()
         cfg["anbieter"] = self.anbieter_namen.get(self.anbieter_var.get(), "gemini")
+        cfg["chatgpt_hintergrund"] = bool(self.chatgpt_hintergrund_var.get())
         cfg["stimme"] = self.stimmen_namen.get(self.stimme_var.get(), "de-DE-FlorianMultilingualNeural")
         cfg["sprachausgabe"] = bool(self.vorlesen_var.get())
         cfg["unterbrechen"] = bool(self.unterbrechen_var.get())
@@ -4368,6 +4483,51 @@ def selbsttest():
         assert ha_geschuetzt("cover", "open_cover", "cover.garagentor") and not ha_geschuetzt("cover", "open_cover", "cover.rollo_bad")
 
     pruefe("Sprach-PIN", pin_test)
+
+    def chatgpt_pruefen():
+        import chatgpt_abo
+        import chatgpt_test
+
+        assert chatgpt_test.pruefen()
+        # Gespraechsschleife von Jarvis mit dem ChatGPT-Anbieter: Werkzeug aufrufen, Ergebnis zurueck, Antwort
+        with tempfile.TemporaryDirectory() as ordner:
+            server = chatgpt_test.FalschesOpenAI()
+            client = chatgpt_abo.ChatGPTAbo(Path(ordner) / "c.json", sitzung=server)
+            client.daten.update({"client_id": "oaiapp_test", "refresh_token": "r", "access_token": "a",
+                                 "ablauf": time.time() + 999, "scopes": [chatgpt_abo.PLAN_SCOPE]})
+            server.antworten += [
+                chatgpt_test._sse({"type": "response.output_item.done", "item": {"type": "function_call", "call_id": "k1",
+                                   "name": "systemstatus", "arguments": "{}"}}, {"type": "response.completed"}),
+                chatgpt_test._sse({"type": "response.output_text.delta", "delta": "Alles im gruenen Bereich."},
+                                  {"type": "response.completed"})]
+            alt = _CHATGPT["obj"]
+            _CHATGPT["obj"] = client
+
+            class Oberflaeche:
+                def status(self, t):
+                    pass
+
+            try:
+                a = Assistent(Oberflaeche())
+                cfg_alt = load_json(CONFIG_PATH, None)
+                cfg = load_config()
+                cfg.update({"anbieter": "chatgpt_abo", "model": "gpt-6.2-sol-mini"})
+                try:
+                    save_json(CONFIG_PATH, cfg)
+                    antwort = a.frage("Wie geht es dem PC?")
+                finally:
+                    if cfg_alt is None:
+                        CONFIG_PATH.unlink(missing_ok=True)
+                    else:
+                        save_json(CONFIG_PATH, cfg_alt)
+            finally:
+                _CHATGPT["obj"] = alt
+            assert antwort == "Alles im gruenen Bereich.", antwort
+            zweite = server.anfragen[-1]["input"]
+            assert any(e.get("type") == "function_call_output" and "CPU" in e.get("output", "") for e in zweite)
+        assert "chatgpt_abo" in ANBIETER and "chatgpt_abo" in OHNE_SCHLUESSEL
+
+    pruefe("ChatGPT ueber das Plus/Pro-Abo (nachgebaute OpenAI-Schnittstelle)", chatgpt_pruefen)
 
     def stimm_modell_test():
         import numpy as np

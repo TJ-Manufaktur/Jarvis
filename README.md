@@ -145,6 +145,15 @@ Jarvis nutzt dafür die offizielle Kommandozeile **Claude Code** („claude -p�
 
 Prüfen, ob es klappt: In PowerShell `claude --version` eingeben, das sollte eine Versionsnummer zeigen.
 
+**Welcher Anbieter für wen?**
+- **ChatGPT Plus oder Pro**: „ChatGPT über dein Plus/Pro-Abo“ wählen, in den Einstellungen **Mit ChatGPT verbinden**,
+  im Browser anmelden und der Nutzung des Plans zustimmen – fertig, kein API-Schlüssel. Das ist OpenAIs offizieller Weg
+  („Sign in with ChatGPT“) für Open-Source-Programme. Es zählt gegen dein ChatGPT-Kontingent (Plus: 5-Stunden- und
+  Wochenlimit). Hintergrund-Nutzung (Kennenlernen) nur, wenn du das Häkchen setzt.
+- **ChatGPT Free, Go oder gar kein Abo**: **Google Gemini** (kostenlos, Schlüssel in 2 Minuten bei aistudio.google.com).
+- **Claude Pro/Max**: „Claude über dein Claude-Abo“ (Claude Code installiert und angemeldet) – gedacht für den
+  eigenen, persönlichen Gebrauch.
+
 ## Bedienung
 
 - **„Hey Jarvis“** bzw. **„Jarvis“** sagen → kurzer Piepton → Frage stellen. Während er antwortet, hört er nicht zu, damit er sich nicht selbst hört.
