@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.12.1
+- OBS findet Jarvis jetzt bei „Anwendungsaudioaufnahme“: neue Einstellung „Jarvis für OBS in der Taskleiste lassen“ (Reiter Stream). Jarvis wird dann beim Schließen nur minimiert statt ganz ausgeblendet
+- Anleitung im Reiter Stream ergänzt (Fensterpriorisierung „Fenster derselben ausführbaren Datei finden“)
+
 ## 1.12.0
 - Neu: Reiter „Stream“ in den Einstellungen
 - OBS-Overlay: das HUD ohne dunklen Hintergrund als Browserquelle (http://127.0.0.1:8765/obs), Jarvis' Stimme über „Anwendungsaudioaufnahme“

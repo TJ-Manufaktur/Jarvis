@@ -28,7 +28,7 @@ import customtkinter as ctk
 from tkinter import filedialog, messagebox
 
 APP_NAME = "Jarvis"
-APP_VERSION = "1.12.0"
+APP_VERSION = "1.12.1"
 
 
 def ressource(name):
@@ -96,6 +96,7 @@ DEFAULT_CONFIG = {
     "pin_hash": "",              # Sprach-PIN fuer Schloss/Alarm (nur als Pruefwert gespeichert)
     "pin_salz": "",
     "hud_port": 8765,            # Schnittstelle fuer das Wallpaper (nur lokal erreichbar)
+    "fuer_obs_sichtbar": False,  # beim Ausblenden in die Taskleiste statt nur ins Infobereich-Symbol (OBS findet Jarvis)
     "twitch_client_id": "",      # eigene Twitch-App (dev.twitch.tv, Typ "Oeffentlich"), kein Geheimnis
     "twitch_aktiv": False,       # Chat-Befehle aus dem Twitch-Chat annehmen
     "twitch_befehl": "!jarvis",
@@ -3019,7 +3020,7 @@ class App(ctk.CTk):
 
     # --- Hintergrundmodus
     def ausblenden(self):
-        if self.tray:
+        if self.tray and not load_config().get("fuer_obs_sichtbar"):
             self.withdraw()          # nur noch Symbol unten rechts im Infobereich
         else:
             self.iconify()           # ohne pystray: in die Taskleiste
@@ -3030,7 +3031,10 @@ class App(ctk.CTk):
         self.focus_force()
 
     def schliessen_geklickt(self):
-        if self.tray:
+        if self.tray and load_config().get("fuer_obs_sichtbar"):
+            self.iconify()           # minimiert bleibt Jarvis fuer OBS (Anwendungsaudioaufnahme) auffindbar
+            self.status("Jarvis laeuft minimiert weiter (fuer OBS sichtbar).")
+        elif self.tray:
             self.withdraw()
             self.status("Jarvis laeuft im Hintergrund weiter (Symbol unten rechts).")
         else:
@@ -4738,6 +4742,7 @@ class EinstellungsFenster(ctk.CTkToplevel):
         import twitch
 
         cfg["twitch_aktiv"] = bool(self.twitch_aktiv_var.get())
+        cfg["fuer_obs_sichtbar"] = bool(self.obs_sichtbar_var.get())
         cfg["twitch_wer"] = next((k for k, v in twitch.WER.items() if v == self.twitch_wer_var.get()), "abonnenten")
         cfg["twitch_antwort"] = next((k for k, v in self.twitch_antworten.items() if v == self.twitch_antwort_var.get()),
                                      "beides")
@@ -4800,8 +4805,7 @@ class EinstellungsFenster(ctk.CTkToplevel):
         titel("OBS-Overlay")
         adresse = f"http://127.0.0.1:{int(cfg.get('hud_port', 8765))}/obs"
         hinweis("Das HUD ohne dunklen Hintergrund im Stream: In OBS bei Quellen auf + > 'Browser', als URL die Adresse "
-                "unten einfuegen, Breite 1920, Hoehe 1080. Jarvis' Stimme: Quellen > + > 'Anwendungsaudioaufnahme' und "
-                "das Fenster 'Jarvis' waehlen. Dein Mikrofon koennen Jarvis und OBS gleichzeitig nutzen.")
+                "unten einfuegen, Breite 1920, Hoehe 1080. Dein Mikrofon koennen Jarvis und OBS gleichzeitig nutzen.")
         zeile = ctk.CTkFrame(rahmen, fg_color="transparent")
         zeile.pack(fill="x", padx=8, pady=(6, 0))
         e = ctk.CTkEntry(zeile)
@@ -4815,6 +4819,16 @@ class EinstellungsFenster(ctk.CTkToplevel):
         ctk.CTkButton(zeile, text="Kopieren", width=90, command=kopieren).pack(side="left", padx=(6, 0))
         ctk.CTkButton(zeile, text="Vorschau", width=90, command=lambda: __import__("webbrowser").open(adresse),
                       **nebenknopf).pack(side="left", padx=(6, 0))
+
+        titel("Jarvis' Stimme in OBS")
+        hinweis("OBS findet nur Programme mit sichtbarem oder minimiertem Fenster. Haken setzen und speichern, dann "
+                "bleibt Jarvis beim Schliessen/Ausblenden minimiert in der Taskleiste statt nur unten rechts als Symbol. "
+                "In OBS: Quellen > + > 'Anwendungsaudioaufnahme' > Fenster '[Jarvis.exe]: Jarvis ...' waehlen und bei "
+                "'Fensterpriorisierung' 'Fenster derselben ausfuehrbaren Datei finden' einstellen (sonst geht die "
+                "Zuordnung nach einem Update verloren, weil die Version im Fenstertitel steht).")
+        self.obs_sichtbar_var = ctk.BooleanVar(value=bool(cfg.get("fuer_obs_sichtbar")))
+        ctk.CTkCheckBox(rahmen, text="Jarvis fuer OBS in der Taskleiste lassen", variable=self.obs_sichtbar_var
+                        ).pack(anchor="w", padx=8, pady=(6, 0))
 
         titel("Twitch-Chat")
         hinweis("Einmalig: dev.twitch.tv/console oeffnen (dein Twitch-Konto braucht dafuer die Zwei-Faktor-Anmeldung) > "
