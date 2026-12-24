@@ -74,8 +74,10 @@ class ChatGPTAbo:
 
     @property
     def host_id(self):
-        if not self.daten.get("ext_agent_host_id"):
-            self.daten["ext_agent_host_id"] = "jarvis-" + uuid.uuid4().hex
+        # OpenAI erwartet eine stabile UUID im Format urn:uuid:... (eine pro Installation).
+        # Aeltere Jarvis-Versionen speicherten "jarvis-..." - das lehnt OpenAI ab, also einmalig ersetzen.
+        if not str(self.daten.get("ext_agent_host_id", "")).startswith("urn:uuid:"):
+            self.daten["ext_agent_host_id"] = "urn:uuid:" + str(uuid.uuid4())
             self._speichern()
         return self.daten["ext_agent_host_id"]
 

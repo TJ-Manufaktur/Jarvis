@@ -1,4 +1,5 @@
 """Test fuer chatgpt_abo.py ohne Internet: nachgebaute OpenAI-Anmeldung und Responses API (wird vom Selbsttest genutzt)."""
+import re
 import base64
 import json
 import tempfile
@@ -46,7 +47,7 @@ class FalschesOpenAI:
     def browser(self, url):
         q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(url).query))
         assert q["response_type"] == "code" and q["code_challenge_method"] == "S256" and "chatgpt.tokens.use.direct" in q["scope"]
-        assert q["resource"] == "https://api.openai.com/v1" and q["ext_agent_host_id"].startswith("jarvis-")
+        assert q["resource"] == "https://api.openai.com/v1" and re.fullmatch(r"urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", q["ext_agent_host_id"])
         assert q["redirect_uri"].startswith("http://127.0.0.1:") and q["redirect_uri"].endswith("/auth/callback")
         if q["client_id"] == "dynamic_agent_client":
             assert q["agent_name_hint"] == "Jarvis" and q["redirect_uri"] == "http://127.0.0.1:1455/auth/callback"

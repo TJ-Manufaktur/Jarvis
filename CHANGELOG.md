@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.9.4
+- Behoben: „Mit ChatGPT verbinden“ meldete „Invalid authorize request (ext_agent_host_id)“. Die Geräte-Kennung hat jetzt das von OpenAI verlangte Format urn:uuid:… und wird bei bestehenden Installationen automatisch ersetzt
+
 ## 1.9.3
 - Setup zeigt bei Installation per Doppelklick immer die Zugangscode-Seite (ein gespeicherter Code ist verdeckt vorausgefüllt); automatische Updates laufen weiter ohne Nachfrage
 
