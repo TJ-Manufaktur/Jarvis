@@ -28,7 +28,7 @@ import customtkinter as ctk
 from tkinter import filedialog, messagebox
 
 APP_NAME = "Jarvis"
-APP_VERSION = "1.9.1"
+APP_VERSION = "1.9.2"
 
 
 def ressource(name):
@@ -4163,17 +4163,38 @@ class SkillsFenster(ctk.CTkToplevel):
         self.app.skill_schalten(sid, True, still=True)   # aus der Aus-Liste entfernen
         self.neu_laden()
 
+EINSTELLUNGS_REITER = [
+    ("KI", "Welche KI Jarvis nutzt: Anbieter, Schluessel bzw. Abo-Anmeldung und Modell."),
+    ("Persoenlichkeit", "Charakter, Ehrlichkeit, Gespraechigkeit, Name, Anrede und Wetter-Ort."),
+    ("Sprache", "Stimme, Mikrofon, Vorlesen, Gespraech und Aktivierungswort 'Hey Jarvis'."),
+    ("Profile", "Wer spricht? Stimmprofile fuer mehrere Personen und die Sprach-PIN."),
+    ("Dienste", "Home Assistant (Smart Home) und Spotify."),
+    ("Desktop", "Live-Wallpaper, PC bedienen und Verhalten beim Start."),
+    ("System", "Updates, Zugangscode und selbst gelernte Skills."),
+]
+
+
 class EinstellungsFenster(ctk.CTkToplevel):
     def __init__(self, master):
         super().__init__(master)
         self.title("Einstellungen")
-        self.geometry("560x760")
+        self.geometry("680x780")
         self.transient(master)
         self.grab_set()
         cfg = load_config()
         self.felder = {}
-        rahmen = ctk.CTkScrollableFrame(self)
-        rahmen.pack(fill="both", expand=True, padx=8, pady=8)
+        # Kategorien als Reiter, jeder mit eigener Bildlaufleiste
+        self.reiter = ctk.CTkTabview(self, anchor="nw")
+        self.reiter.pack(fill="both", expand=True, padx=8, pady=(2, 0))
+        seiten = {}
+        for name, beschreibung in EINSTELLUNGS_REITER:
+            seite = ctk.CTkScrollableFrame(self.reiter.add(name), fg_color="transparent")
+            seite.pack(fill="both", expand=True)
+            ctk.CTkLabel(seite, text=beschreibung, text_color="gray", anchor="w", justify="left",
+                         wraplength=600).pack(fill="x", padx=8, pady=(0, 4))
+            seiten[name] = seite
+        self.seiten = seiten
+        rahmen = seiten["KI"]
         self.rahmen = rahmen
 
         def feld(schluessel, beschriftung, geheim=False):
@@ -4211,7 +4232,8 @@ class EinstellungsFenster(ctk.CTkToplevel):
                      justify="left", wraplength=470).pack(fill="x", padx=8, pady=(0, 8))
         self.chatgpt_zustand_zeigen()
 
-        ctk.CTkLabel(rahmen, text="Persoenlichkeit", font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=8, pady=(16, 0))
+        rahmen = seiten["Persoenlichkeit"]
+        ctk.CTkLabel(rahmen, text="Persoenlichkeit", font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=8, pady=(4, 0))
         self.regler = {}
 
         def regler(schluessel, beschriftung, links, rechts, standard):
@@ -4238,7 +4260,9 @@ class EinstellungsFenster(ctk.CTkToplevel):
         self.neugier_var = ctk.BooleanVar(value=bool(cfg.get("neugierig", True)))
         ctk.CTkCheckBox(rahmen, text="Neugierig sein (stellt ab und zu eine Rueckfrage ueber mich)",
                         variable=self.neugier_var).pack(anchor="w", padx=8, pady=(6, 0))
-        feld("model", "Modell")
+        rahmen = seiten["KI"]
+        feld("model", "Modell (wird beim Wechsel des Anbieters automatisch gesetzt)")
+        rahmen = seiten["Persoenlichkeit"]
         feld("name", "Name des Assistenten")
         ctk.CTkLabel(rahmen, text=f"Persoenliche Einstellungen (Anrede, Charakter, Wetter-Ort, ...) gelten fuer das Profil: "
                                   f"{profile().name()}", text_color="#3aa0c8", anchor="w", wraplength=480,
@@ -4246,13 +4270,14 @@ class EinstellungsFenster(ctk.CTkToplevel):
         feld("anrede", "Wie er dich anspricht (z. B. Sir, Chef, deinen Vornamen)")
         feld("wetter_ort", "Wetter-Ort fuer Wetter und Briefing (z. B. Berlin)")
 
-        ctk.CTkLabel(rahmen, text="Stimme", anchor="w").pack(fill="x", padx=8, pady=(10, 0))
+        rahmen = seiten["Sprache"]
+        ctk.CTkLabel(rahmen, text="Stimme", font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=8, pady=(4, 0))
         self.stimmen_namen = {v: k for k, v in STIMMEN.items()}
         aktuell = STIMMEN.get(cfg.get("stimme"), list(STIMMEN.values())[0])
         self.stimme_var = ctk.StringVar(value=aktuell)
         ctk.CTkOptionMenu(rahmen, values=list(STIMMEN.values()), variable=self.stimme_var).pack(fill="x", padx=8)
         ctk.CTkLabel(rahmen, text="Britische Stimmen (Ryan, Thomas) antworten auf Englisch, die mehrsprachigen sprechen Deutsch. Mit \"Stimme testen\" vergleichen.", anchor="w",
-                     text_color="gray").pack(fill="x", padx=8)
+                     text_color="gray", justify="left", wraplength=600).pack(fill="x", padx=8)
         feld("sprechpause", "Sprechpause in Sekunden, bis die Aufnahme endet (Standard 1.4, bei Abbruechen 2.0)")
         feld("stimmhoehe", "Stimmhoehe (z. B. -6Hz = etwas tiefer, +0Hz = normal)")
         feld("stimmtempo", "Sprechtempo (z. B. -5% langsamer, +10% schneller)")
@@ -4289,7 +4314,8 @@ class EinstellungsFenster(ctk.CTkToplevel):
 
         self.vorlesen_var = ctk.BooleanVar(value=bool(cfg.get("sprachausgabe", True)))
         ctk.CTkCheckBox(rahmen, text="Antworten vorlesen", variable=self.vorlesen_var).pack(anchor="w", padx=8, pady=(12, 0))
-        ctk.CTkLabel(rahmen, text="Wallpaper (HUD)", font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=8, pady=(16, 0))
+        rahmen = seiten["Desktop"]
+        ctk.CTkLabel(rahmen, text="Wallpaper (HUD)", font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=8, pady=(4, 0))
         ctk.CTkLabel(rahmen, text="Das Jarvis-HUD als Live-Wallpaper: mit Wallpaper Engine (kostenpflichtig) oder mit "
                                   "Lively (kostenlos, Open Source, ohne Adminrechte, Jarvis richtet es ein).", text_color="gray",
                      anchor="w", justify="left", wraplength=480).pack(fill="x", padx=8)
@@ -4302,7 +4328,8 @@ class EinstellungsFenster(ctk.CTkToplevel):
                       command=lambda: (self.wp_var.set(self.wp_modi["lively"]),
                                        master.lively_einrichten(alle=bool(self.wp_alle_var.get())))).pack(side="left", padx=(6, 0))
         self.wp_alle_var = ctk.BooleanVar(value=bool(cfg.get("wallpaper_alle_monitore", True)))
-        ctk.CTkCheckBox(rahmen, text="Auf allen Monitoren anzeigen", variable=self.wp_alle_var).pack(anchor="w", padx=8, pady=(6, 0))
+        self.wp_alle_box = ctk.CTkCheckBox(rahmen, text="Auf allen Monitoren anzeigen", variable=self.wp_alle_var)
+        self.wp_alle_box.pack(anchor="w", padx=8, pady=(6, 0))
 
         ctk.CTkLabel(rahmen, text="PC bedienen", font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=8, pady=(16, 0))
         ctk.CTkLabel(rahmen, text="Jarvis kann Fenster, Programme, Maus, Tastatur, Befehle und Dateien bedienen - ohne Adminrechte. "
@@ -4313,6 +4340,7 @@ class EinstellungsFenster(ctk.CTkToplevel):
         ctk.CTkCheckBox(rahmen, text="PowerShell-Befehle ohne Rueckfrage ausfuehren (nicht empfohlen)",
                         variable=self.befehle_frei_var).pack(anchor="w", padx=8, pady=(6, 0))
 
+        rahmen = seiten["Sprache"]
         ctk.CTkLabel(rahmen, text="Gespraech", font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=8, pady=(16, 0))
         self.nachfrage_var = ctk.BooleanVar(value=bool(cfg.get("nachfrage_zuhoeren", True)))
         ctk.CTkCheckBox(rahmen, text="Nach einer Rueckfrage direkt zuhoeren (ohne 'Hey Jarvis')",
@@ -4332,21 +4360,31 @@ class EinstellungsFenster(ctk.CTkToplevel):
                         variable=self.unterbrechen_var).pack(anchor="w", padx=8, pady=(8, 0))
 
         self.hintergrund_var = ctk.BooleanVar(value=bool(cfg.get("im_hintergrund_starten", False)))
+        rahmen = seiten["Desktop"]
+        ctk.CTkLabel(rahmen, text="Start", font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=8, pady=(16, 0))
         ctk.CTkCheckBox(rahmen, text="Beim Start direkt im Hintergrund laufen (nur Symbol unten rechts)",
                         variable=self.hintergrund_var).pack(anchor="w", padx=8, pady=(8, 0))
 
+        rahmen = seiten["Sprache"]
+        ctk.CTkLabel(rahmen, text="Aktivierungswort", font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=8, pady=(16, 0))
         feld("picovoice_key", "Picovoice-AccessKey (optional: dann reicht 'Jarvis' statt 'Hey Jarvis')", geheim=True)
         ctk.CTkLabel(rahmen, text="Kostenloser Schluessel auf console.picovoice.ai. Aenderung wirkt nach Neustart.",
                      anchor="w", text_color="gray").pack(fill="x", padx=8)
 
+        rahmen = seiten["System"]
+        ctk.CTkLabel(rahmen, text="Updates", font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=8, pady=(4, 0))
         self.update_var = ctk.BooleanVar(value=bool(cfg.get("auto_update", True)))
-        ctk.CTkCheckBox(rahmen, text="Beim Start automatisch nach Updates suchen (GitHub)",
-                        variable=self.update_var).pack(anchor="w", padx=8, pady=(10, 0))
+        self.update_box = ctk.CTkCheckBox(rahmen, text="Beim Start automatisch nach Updates suchen (GitHub)",
+                                          variable=self.update_var)
+        self.update_box.pack(anchor="w", padx=8, pady=(10, 0))
         self.zugang_bereich(rahmen)
 
+        ctk.CTkLabel(rahmen, text="Skills", font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=8, pady=(16, 0))
         ctk.CTkButton(rahmen, text="Skills - selbst gelernte Faehigkeiten (an/aus, loeschen)",
                       command=master.skills_zeigen).pack(anchor="w", padx=8, pady=(14, 0))
 
+        rahmen = seiten["Profile"]
+        ctk.CTkLabel(rahmen, text="Stimmprofile", font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=8, pady=(4, 0))
         ctk.CTkButton(rahmen, text="Stimmprofile - wer spricht? (Profile, Stimme anlernen)",
                       command=lambda: StimmprofileFenster(self, self.master)).pack(anchor="w", padx=8, pady=(14, 4))
 
@@ -4361,28 +4399,34 @@ class EinstellungsFenster(ctk.CTkToplevel):
         self.pin_weg_var = ctk.BooleanVar(value=False)
         ctk.CTkCheckBox(rahmen, text="PIN entfernen", variable=self.pin_weg_var).pack(anchor="w", padx=8, pady=(6, 0))
 
+        rahmen = seiten["Dienste"]
+        ctk.CTkLabel(rahmen, text="Home Assistant", font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=8, pady=(4, 0))
         feld("ha_url", "Home-Assistant-Adresse")
         feld("ha_token", "Home-Assistant-Token (Profil > Sicherheit > Langlebige Zugriffstoken)", geheim=True)
         feld("ha_person", "Home-Assistant-Person fuer 'Willkommen zu Hause' (z. B. person.tobias, pro Profil)")
 
+        ctk.CTkLabel(rahmen, text="Spotify", font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=8, pady=(16, 0))
         ctk.CTkButton(rahmen, text="Spotify einrichten und verbinden", command=lambda: SpotifyFenster(self)
                       ).pack(anchor="w", padx=8, pady=(14, 4))
 
-        knoepfe = ctk.CTkFrame(self, fg_color="transparent")
-        knoepfe.pack(fill="x", padx=16, pady=8)
-        ctk.CTkButton(knoepfe, text="Stimme testen", command=self.stimme_testen).pack(side="left", padx=(0, 6))
-        ctk.CTkButton(knoepfe, text="Home Assistant testen", command=self.ha_testen).pack(side="left")
-        ctk.CTkButton(knoepfe, text="Speichern", command=self.speichern).pack(side="right")
-        knoepfe2 = ctk.CTkFrame(self, fg_color="transparent")
-        knoepfe2.pack(fill="x", padx=16, pady=(0, 12))
-        ctk.CTkButton(knoepfe2, text="Wallpaper-Ordner oeffnen", fg_color="#0b3a4a", hover_color="#145b73",
+        # Knoepfe direkt im passenden Reiter
+        nebenknopf = dict(fg_color="#0b3a4a", hover_color="#145b73")
+        ctk.CTkButton(seiten["Sprache"], text="Stimme testen", command=self.stimme_testen, **nebenknopf
+                      ).pack(anchor="w", padx=8, pady=(10, 4), after=self.felder["stimmtempo"])
+        ctk.CTkButton(seiten["Dienste"], text="Home Assistant testen", command=self.ha_testen, **nebenknopf
+                      ).pack(anchor="w", padx=8, pady=(10, 4), after=self.felder["ha_person"])
+        ctk.CTkButton(seiten["Desktop"], text="Wallpaper-Ordner oeffnen (fuer Wallpaper Engine)", **nebenknopf,
                       command=lambda: os.startfile(ressource("wallpaper")) if sys.platform == "win32" else None
-                      ).pack(side="left", padx=(0, 6))
-        ctk.CTkButton(knoepfe2, text="Nach Updates suchen", fg_color="#0b3a4a", hover_color="#145b73",
-                      command=lambda: master.update_pruefen(still=False)).pack(side="left")
-        ctk.CTkButton(knoepfe2, text="Skills", width=70, fg_color="#0b3a4a", hover_color="#145b73",
-                      command=master.skills_zeigen).pack(side="left", padx=6)
-        ctk.CTkLabel(knoepfe2, text=f"Version {APP_VERSION}", text_color="gray").pack(side="right")
+                      ).pack(anchor="w", padx=8, pady=(8, 0), after=self.wp_alle_box)
+        ctk.CTkButton(seiten["System"], text="Jetzt nach Updates suchen", **nebenknopf,
+                      command=lambda: master.update_pruefen(still=False)).pack(anchor="w", padx=8, pady=(8, 0),
+                                                                              after=self.update_box)
+
+        unten = ctk.CTkFrame(self, fg_color="transparent")
+        unten.pack(fill="x", padx=16, pady=(6, 12))
+        ctk.CTkLabel(unten, text=f"Jarvis {APP_VERSION}", text_color="gray").pack(side="left")
+        ctk.CTkButton(unten, text="Abbrechen", width=100, **nebenknopf, command=self.destroy).pack(side="right", padx=(6, 0))
+        ctk.CTkButton(unten, text="Speichern", command=self.speichern).pack(side="right")
 
     def zugang_bereich(self, rahmen):
         """Zugangscode fuer Updates aus dem privaten Projekt. Wird nur in zugangscode.txt gespeichert."""

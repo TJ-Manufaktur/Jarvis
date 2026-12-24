@@ -10,7 +10,8 @@ Persönlicher KI-Desktop-Assistent für Windows (nur privater Gebrauch). Sprache
     Eigenschaft in `properties` (leere Objekte mag Gemini nicht). Ausgeführt in `Assistent.werkzeug_ausfuehren`.
   - `lokaler_befehl` / `LOKALE_BEFEHLE` – kurze Befehle, die ohne KI erkannt werden.
   - `App` – customtkinter-Oberfläche; Hintergrund-Threads dürfen die Oberfläche nur über `self.im_ui(funktion)` ändern.
-  - `Einstellungen` – Einstellungsfenster (`feld(...)` für Textfelder, Werte in `werte()` übernehmen).
+  - `EinstellungsFenster` – Reiter aus `EINSTELLUNGS_REITER`; vor einem Abschnitt `rahmen = seiten["Reiter"]` setzen,
+    `feld(...)` für Textfelder, Werte in `werte()` übernehmen.
   - Sprache: `vorlesen` (edge-tts), `aufnehmen`, `Aktivierungswort` (openWakeWord/Porcupine), `SPRACH_STOPP`.
   - HUD-Wallpaper: `hud_setzen(...)`, lokale Schnittstelle `127.0.0.1:8765/status`, Seite in `wallpaper/`.
   - `selbsttest()` – wird beim Bauen auf GitHub ausgeführt; muss "BESTANDEN" ergeben.

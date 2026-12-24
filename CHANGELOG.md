@@ -1,5 +1,10 @@
 # Änderungen
 
+## 1.9.2
+- Einstellungen übersichtlich in Reitern: KI, Persönlichkeit, Sprache, Profile, Dienste, Desktop, System
+- Jeder Reiter mit kurzer Erklärung und eigenem Bildlauf; Test-Knöpfe direkt beim passenden Bereich
+- Unten nur noch „Speichern“ und „Abbrechen“
+
 ## 1.9.1
 - Lively wird jetzt direkt von Livelys offizieller GitHub-Seite installiert (kostenlose Open-Source-Version, nur für dein Benutzerkonto, ohne Adminrechte, mit Prüfsumme) – ohne Microsoft Store
 
