@@ -387,8 +387,8 @@ def _fehlercode(r):
 def fehler_text(code):
     code = str(code or "")
     if "usage_limit_exceeded" in code:
-        return ("Dein ChatGPT-Kontingent ist fuer den Moment aufgebraucht (Plus hat ein 5-Stunden- und ein Wochenlimit). "
-                "Spaeter nochmal versuchen oder in den Einstellungen voruebergehend Gemini waehlen.")
+        return ("Dein ChatGPT-Kontingent ist fuer den Moment aufgebraucht. Wann es wieder geht, steht in ChatGPT unter "
+                "Einstellungen, Nutzung. Bis dahin kannst du in den Einstellungen voruebergehend Gemini waehlen.")
     if "usage_unavailable" in code:
         return "Dein ChatGPT-Plan kann gerade nicht fuer Jarvis genutzt werden (nur Plus und Pro, ggf. Konto pruefen)."
     if "max_output_tokens" in code or "content_filter" in code:

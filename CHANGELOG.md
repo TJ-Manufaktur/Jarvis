@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.9.5
+- Verständlichere Meldung, wenn das ChatGPT-Kontingent aufgebraucht ist (mit Hinweis, wo man den Zeitpunkt zum Zurücksetzen sieht)
+
 ## 1.9.4
 - Behoben: „Mit ChatGPT verbinden“ meldete „Invalid authorize request (ext_agent_host_id)“. Die Geräte-Kennung hat jetzt das von OpenAI verlangte Format urn:uuid:… und wird bei bestehenden Installationen automatisch ersetzt
 
