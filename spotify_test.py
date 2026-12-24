@@ -106,6 +106,22 @@ class FalschesSpotify:
         return _Antwort(404, {"error": {"status": 404, "message": "unbekannt"}})
 
 
+class FalscheBibliothek(FalschesSpotify):
+    """Konto eines zweiten Profils: eigene (private) Playlist und Lieblingssongs, keine App am PC."""
+
+    def request(self, methode, url, headers=None, timeout=None, params=None, json=None):
+        pfad = url.split("/v1", 1)[1]
+        self.protokoll.append((methode, pfad, params, json))
+        if pfad == "/me/playlists":
+            return _Antwort(200, {"items": [{"name": "Yoga", "uri": "spotify:playlist:yoga", "public": False}]})
+        if pfad == "/playlists/yoga/items":
+            return _Antwort(200, {"items": [{"item": {"uri": "spotify:track:y1"}}, {"item": {"uri": "spotify:track:y2"}},
+                                            {"item": {"uri": "spotify:episode:podcast"}}]})
+        if pfad == "/me/tracks":
+            return _Antwort(200, {"items": [{"track": {"uri": "spotify:track:l1"}}]})
+        return super().request(methode, url, headers, timeout, params, json)
+
+
 def pruefen():
     with tempfile.TemporaryDirectory() as ordner:
         token = Path(ordner) / "token.json"
@@ -139,6 +155,18 @@ def pruefen():
         assert server.spielt == {"context_uri": "spotify:playlist:auto"}
         assert s.spielen("", "lieblingssongs") == "Spiele deine Lieblingssongs."
         assert server.spielt == {"uris": ["spotify:track:fav1", "spotify:track:fav2"]}
+
+        # 4a) zweites Profil mit eigenem Konto: ihre Playlist/Lieblingssongs, Wiedergabe ueber die App am PC (Hauptkonto)
+        lisa_server = FalscheBibliothek()
+        lisa_token = Path(ordner) / "token_lisa.json"
+        lisa_token.write_text(json.dumps({"access_token": "alt", "refresh_token": "r2", "ablauf": time.time() + 999}))
+        lisa = spotify.Spotify("cid", lisa_token, sitzung=lisa_server, warten=lambda _s: None)
+        assert s.spielen("yoga", "eigene_playlist", bibliothek=lisa) == "Spiele deine Playlist Yoga."
+        assert server.spielt == {"uris": ["spotify:track:y1", "spotify:track:y2"]}, server.spielt   # private Liste als Titel
+        assert s.spielen("", "lieblingssongs", bibliothek=lisa) == "Spiele deine Lieblingssongs."
+        assert server.spielt == {"uris": ["spotify:track:l1"]}
+        assert not any(pf.startswith("/me/player") for m, pf, *_ in lisa_server.protokoll)          # nichts am Konto von Lisa
+        assert "show_dialog=true" in lisa.anmelde_link()[0]                                         # Konto waehlbar
 
         # 4b) Spotify lehnt Zusatzparameter der Suche ab -> automatisch einfacher suchen
         server.suche_streng = True

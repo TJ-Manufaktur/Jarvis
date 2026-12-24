@@ -92,6 +92,10 @@ App anlegen, als Redirect-URI `http://127.0.0.1:8766/callback` eintragen, „Web
 eintragen, „Mit Spotify verbinden“. **Spotify Premium ist nötig** – Spotify erlaubt die Steuerung der Wiedergabe über
 die Schnittstelle nur mit Premium.
 
+**Eigenes Konto pro Person:** Im Spotify-Dashboard bei der App unter „User Management“ die Spotify-E-Mail der Person
+eintragen (höchstens 5), dann in Jarvis bei „Spotify-Konto für“ die Person wählen und mit ihrem Konto verbinden.
+Ihre Playlists und Lieblingssongs spielt Jarvis dann, wenn sie spricht.
+
 ## Kalender
 
 „Was steht morgen an?“, „Habe ich Freitag Zeit?“, „Trag Freitag um 15 Uhr Zahnarzt ein“, „Verschieb den Zahnarzt

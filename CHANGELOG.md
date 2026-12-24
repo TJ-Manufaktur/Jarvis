@@ -1,5 +1,11 @@
 # Änderungen
 
+## 1.11.0
+- Spotify pro Person: Jedes Stimmprofil kann ein eigenes Spotify-Konto verbinden (Einstellungen → Spotify einrichten → „Spotify-Konto für“). Sagt deine Partnerin „Spiel meine Lieblingssongs“, kommen ihre Songs und Playlists – auch private
+- Gespielt wird über die Spotify-App am PC; ist sie mit dem Konto der sprechenden Person angemeldet, läuft alles über dieses Konto
+- Wer kein eigenes Konto verbindet, nutzt wie bisher das Konto des Hauptprofils
+- Beim Verbinden lässt Spotify jetzt die Wahl des Kontos zu; beim Löschen eines Profils wird dessen Spotify-Zugang mit gelöscht
+
 ## 1.10.0
 - Neu: Kalender. „Was steht morgen an?“, „Trag Freitag um 15 Uhr Zahnarzt ein“, „Verschieb den Zahnarzt auf 16 Uhr“, „Lösch den Termin Friseur“
 - Quellen: Google Kalender (Anmeldung mit eigenem Google-Projekt, lesen und eintragen), Apple/iCloud (App-spezifisches Passwort, lesen und eintragen), Home Assistant (lesen und eintragen) und geheime iCal-Adressen (nur lesen)

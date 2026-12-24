@@ -105,6 +105,7 @@ class Spotify:
         url = f"{KONTO}/authorize?" + urllib.parse.urlencode({
             "client_id": self.client_id, "response_type": "code", "redirect_uri": REDIRECT_URI, "scope": SCOPES,
             "code_challenge_method": "S256", "code_challenge": challenge, "state": state,
+            "show_dialog": "true",          # erlaubt, ein anderes Spotify-Konto zu waehlen (z. B. fuer ein zweites Profil)
         })
         return url, verifier, state
 
@@ -365,9 +366,28 @@ class Spotify:
             r = self._api("PUT", "/me/player/play", params={"device_id": geraet_id}, json={"uris": ziel["uris"]})
         self._pruefen(r, "Wiedergabe")
 
-    def spielen(self, suche, art="auto", zufall=None):
-        """Sucht und spielt. Prueft danach, ob wirklich Musik laeuft. Gibt einen Satz fuer die Antwort zurueck."""
-        ziel = self.ziel_finden(suche, art)
+    def playlist_titel(self, uri, anzahl=100):
+        """Titel einer eigenen Playlist als Liste von URIs (fuer die Wiedergabe ueber ein anderes Konto)."""
+        pid = (uri or "").split(":")[-1]
+        r = self._pruefen(self._api("GET", f"/playlists/{pid}/items", params={"limit": anzahl}), "Playlist")
+        uris = []
+        for eintrag in r.json().get("items", []):
+            titel = (eintrag or {}).get("item") or (eintrag or {}).get("track") or {}
+            if titel.get("uri", "").startswith("spotify:track:"):
+                uris.append(titel["uri"])
+        if not uris:
+            raise SpotifyFehler("Die Playlist ist leer.")
+        return uris
+
+    def spielen(self, suche, art="auto", zufall=None, bibliothek=None):
+        """Sucht und spielt. Prueft danach, ob wirklich Musik laeuft. Gibt einen Satz fuer die Antwort zurueck.
+
+        bibliothek: ein anderes angemeldetes Konto (z. B. vom Stimmprofil der Freundin), dessen Playlists und
+        Lieblingssongs gemeint sind, waehrend die Musik ueber dieses Konto (die Spotify-App am PC) laeuft."""
+        ziel = (bibliothek or self).ziel_finden(suche, art)
+        if bibliothek is not None and bibliothek is not self and ziel["name"].startswith("deine Playlist"):
+            # eigene (evtl. private) Playlist eines anderen Kontos: als Titelliste abspielen
+            ziel = {"name": ziel["name"], "uris": bibliothek.playlist_titel(ziel["uri"]), "art": "playlist"}
         if zufall is None and ziel["art"] in ("lieblingssongs",):
             zufall = True
         geraet = self.geraet_sicherstellen()

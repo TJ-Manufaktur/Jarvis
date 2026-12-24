@@ -28,7 +28,7 @@ import customtkinter as ctk
 from tkinter import filedialog, messagebox
 
 APP_NAME = "Jarvis"
-APP_VERSION = "1.10.0"
+APP_VERSION = "1.11.0"
 
 
 def ressource(name):
@@ -422,28 +422,64 @@ def spotify_fehlt(pfad=None):
     return "Fuer Spotify fehlt noch die Client-ID. Bitte in den Einstellungen unter Spotify eintragen."
 
 
-_SPOTIFY = {"client": None, "id": None}
+_SPOTIFY = {}
 
 
-def spotify_client():
-    """Gemeinsamer Spotify-Zugang (oder None, wenn keine Client-ID eingetragen ist)."""
+def spotify_token_pfad(pid=None):
+    """Hauptprofil: spotify_token.json (wie bisher), andere Profile: eigenes Spotify-Konto in spotify_token_<id>.json."""
+    if not pid or pid == "haupt":
+        return daten_ordner() / "spotify_token.json"
+    return daten_ordner() / ("spotify_token_" + re.sub(r"[^\w-]", "_", str(pid)) + ".json")
+
+
+def spotify_client(pid=None):
+    """Spotify-Zugang eines Profils (Standard: Hauptprofil) oder None, wenn keine Client-ID eingetragen ist.
+    Die Client-ID (Spotify-App im Dashboard) ist fuer alle gleich, das Konto (Token) pro Profil."""
     import spotify
 
     client_id = spotify_laden()["client_id"]
     if not client_id:
         return None
-    if _SPOTIFY["client"] is None or _SPOTIFY["id"] != client_id:
-        _SPOTIFY["client"] = spotify.Spotify(client_id, daten_ordner() / "spotify_token.json")
-        _SPOTIFY["id"] = client_id
-    return _SPOTIFY["client"]
+    pid = pid or "haupt"
+    alt = _SPOTIFY.get(pid)
+    if alt is None or alt[0] != client_id:
+        _SPOTIFY[pid] = (client_id, spotify.Spotify(client_id, spotify_token_pfad(pid)))
+    return _SPOTIFY[pid][1]
+
+
+def spotify_eigen():
+    """Eigenes Spotify-Konto des gerade sprechenden Profils, falls es eins verbunden hat (sonst None)."""
+    pid = profile().aktiv
+    if pid in ("haupt", "gast"):
+        return None
+    c = spotify_client(pid)
+    return c if c and c.verbunden else None
 
 
 def spotify_verbunden():
     try:
         c = spotify_client()
-        return bool(c and c.verbunden)
+        return bool(c and c.verbunden) or spotify_eigen() is not None
     except Exception:
         return False
+
+
+def spotify_wiedergabe():
+    """(Konto fuer die Wiedergabe, Konto fuer die eigene Bibliothek oder None).
+
+    Hat das sprechende Profil ein eigenes Konto und ist die Spotify-App am PC damit angemeldet, laeuft alles darueber.
+    Sonst spielt das Hauptkonto (die App am PC), aber Playlists und Lieblingssongs kommen aus dem eigenen Konto."""
+    haupt, eigen = spotify_client(), spotify_eigen()
+    if eigen is None:
+        return haupt, None
+    if not (haupt and haupt.verbunden):
+        return eigen, None
+    try:
+        if any(not g.get("is_restricted") and (g.get("is_active") or g.get("type") == "Computer") for g in eigen.geraete()):
+            return eigen, None
+    except Exception:
+        pass
+    return haupt, eigen
 
 
 # ---------------------------------------------------------------- Kalender (pro Stimmprofil getrennt)
@@ -556,7 +592,7 @@ def datei_lesen(pfad):
         return f"Datei nicht gefunden: {p}"
     if p.is_dir():
         return ordner_auflisten(str(p))
-    if p.resolve().name.lower() in GEHEIME_DATEIEN:  # Inhalt darf nie an die KI oder in den Chat
+    if p.resolve().name.lower() in GEHEIME_DATEIEN or p.name.lower().startswith("spotify_token"):  # nie an die KI
         return "Diese Datei enthaelt geheime Zugangsdaten und wird nicht gelesen."
     endung = p.suffix.lower()
     try:
@@ -3494,10 +3530,11 @@ class App(ctk.CTk):
         if not client:
             return "Spotify ist noch nicht eingerichtet. In den Einstellungen unter Spotify die Client-ID eintragen und verbinden."
         try:
+            client, bibliothek = spotify_wiedergabe()
             if aktion == "spielen":
                 suche, art, zufall = wert
                 self.status(f"Spotify: suche {suche or 'deine Lieblingssongs'} ...")
-                return client.spielen(suche, art or "auto", zufall)
+                return client.spielen(suche, art or "auto", zufall, bibliothek=bibliothek)
             return client.steuern(aktion, wert)
         except spotify.SpotifyFehler as e:
             return str(e)
@@ -3889,7 +3926,8 @@ class StimmprofileFenster(ctk.CTkToplevel):
             self.app.profil_wechseln("haupt", "auswahl")
         profile().loeschen(pid)
         kalender_profil_loeschen(pid)
-        for pfad in (daten_ordner() / f"gedaechtnis_{pid}.json", letztes_gespraech_pfad(pid)):
+        _SPOTIFY.pop(pid, None)
+        for pfad in (daten_ordner() / f"gedaechtnis_{pid}.json", letztes_gespraech_pfad(pid), spotify_token_pfad(pid)):
             try:
                 pfad.unlink()
             except OSError:
@@ -4838,7 +4876,11 @@ class SpotifyFenster(ctk.CTkToplevel):
             f"      {spotify.REDIRECT_URI}\n"
             "3. Bei 'Which API/SDKs' das Haekchen 'Web API' setzen, speichern.\n"
             "4. Die Client-ID der App hier eintragen und auf 'Mit Spotify verbinden' klicken.\n"
-            "   Im Browser fragt Spotify einmal nach deiner Zustimmung - fertig.")
+            "   Im Browser fragt Spotify einmal nach deiner Zustimmung - fertig.\n\n"
+            "Eigenes Spotify-Konto fuer weitere Personen (z. B. Partnerin): im Spotify-Dashboard bei deiner App unter "
+            "'User Management' ihre Spotify-E-Mail eintragen (hoechstens 5 Personen), dann unten die Person waehlen und "
+            "'Mit Spotify verbinden' - im Browser mit IHREM Konto anmelden. Dann spielt Jarvis ihre Playlists und "
+            "Lieblingssongs, wenn sie spricht. Wer kein eigenes Konto verbindet, nutzt das Konto des Hauptprofils.")
         ctk.CTkLabel(rahmen, text=anleitung, anchor="w", justify="left", wraplength=560).pack(fill="x", padx=8, pady=(4, 6))
         zeile = ctk.CTkFrame(rahmen, fg_color="transparent")
         zeile.pack(fill="x", padx=8)
@@ -4859,6 +4901,14 @@ class SpotifyFenster(ctk.CTkToplevel):
         ctk.CTkLabel(rahmen, text=f"Wird nur auf diesem PC gespeichert:\n{spotify_pfad()}", text_color="gray",
                      wraplength=560, justify="left", anchor="w").pack(fill="x", padx=8, pady=(8, 0))
 
+        konto = ctk.CTkFrame(rahmen, fg_color="transparent")
+        konto.pack(fill="x", padx=8, pady=(14, 0))
+        ctk.CTkLabel(konto, text="Spotify-Konto fuer:", font=("Segoe UI", 13, "bold")).pack(side="left")
+        self.profile = [(p["id"], p["name"]) for p in profile().liste()]
+        self.pid = profile().aktiv if profile().aktiv != "gast" else "haupt"
+        self.profil_wahl = ctk.CTkOptionMenu(konto, values=[n for _, n in self.profile], command=self.profil_gewaehlt)
+        self.profil_wahl.set(profile().name(self.pid))
+        self.profil_wahl.pack(side="left", padx=8)
         self.zustand = ctk.CTkLabel(rahmen, text="", anchor="w", justify="left", wraplength=560)
         self.zustand.pack(fill="x", padx=8, pady=(12, 0))
         knoepfe = ctk.CTkFrame(rahmen, fg_color="transparent")
@@ -4875,12 +4925,21 @@ class SpotifyFenster(ctk.CTkToplevel):
         self.protocol("WM_DELETE_WINDOW", self.schliessen)
         self.zustand_zeigen()
 
+    def profil_gewaehlt(self, name):
+        self.pid = next((pid for pid, n in self.profile if n == name), self.pid)
+        self.zustand_zeigen()
+
     def zustand_zeigen(self, text=None):
         if text is None:
+            client = spotify_client(self.pid)
             if not spotify_laden()["client_id"]:
                 text = "Status: noch keine Client-ID eingetragen."
-            elif spotify_verbunden():
-                text = "Status: verbunden. Jarvis kann Spotify steuern."
+            elif client and client.verbunden:
+                text = f"Status: {profile().name(self.pid)} ist mit einem eigenen Spotify-Konto verbunden." \
+                    if self.pid != "haupt" else "Status: verbunden. Jarvis kann Spotify steuern."
+            elif self.pid != "haupt":
+                text = (f"Status: {profile().name(self.pid)} hat kein eigenes Spotify-Konto verbunden und nutzt das "
+                        "Konto des Hauptprofils.")
             else:
                 text = "Status: Client-ID eingetragen, aber noch nicht verbunden."
         self.zustand.configure(text=text)
@@ -4904,7 +4963,7 @@ class SpotifyFenster(ctk.CTkToplevel):
         except Exception as e:
             messagebox.showerror(APP_NAME, f"Speichern fehlgeschlagen: {type(e).__name__}", parent=self)
             return
-        client = spotify_client()
+        client = spotify_client(self.pid)
         if not client:
             self.zustand_zeigen("Bitte zuerst die Client-ID eintragen.")
             return
@@ -4922,7 +4981,7 @@ class SpotifyFenster(ctk.CTkToplevel):
         threading.Thread(target=arbeiten, daemon=True).start()
 
     def testen(self):
-        client = spotify_client()
+        client = spotify_client(self.pid)
         if not client or not client.verbunden:
             self.zustand_zeigen("Noch nicht verbunden.")
             return
@@ -4938,7 +4997,7 @@ class SpotifyFenster(ctk.CTkToplevel):
         threading.Thread(target=arbeiten, daemon=True).start()
 
     def trennen(self):
-        client = spotify_client()
+        client = spotify_client(self.pid)
         if client:
             client.abmelden()
         self.zustand_zeigen()
@@ -5380,6 +5439,11 @@ def selbsttest():
             assert spotify_speichern("test-id", "test-geheim", pfad), "Dateirechte nicht gesetzt"
             assert spotify_fehlt(pfad) is None
             assert "test-geheim" not in datei_lesen(str(pfad))
+            konto = Path(ordner) / "spotify_token_lisa.json"          # eigenes Konto eines Profils
+            konto.write_text('{"refresh_token": "geheim-lisa"}', encoding="utf-8")
+            assert "geheim-lisa" not in datei_lesen(str(konto))
+        assert spotify_token_pfad("haupt").name == "spotify_token.json"
+        assert spotify_token_pfad("a1b2").name == "spotify_token_a1b2.json"
 
     pruefe("Spotify-Zugangsdaten", spotify_test)
 
