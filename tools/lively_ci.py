@@ -3,7 +3,6 @@ lively.py als Wallpaper, liefert dazu einen nachgebauten Jarvis-Status und macht
 import json
 import os
 import sys
-import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -43,10 +42,9 @@ class Status(BaseHTTPRequestHandler):
 server = ThreadingHTTPServer(("127.0.0.1", 8765), Status)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 
-daten = Path(tempfile.mkdtemp())
 print("Lively installiert:", lively.installiert(), "| Installer-Version:", lively.installer_exe())
 try:
-    ziel = lively.hud_aktivieren(WURZEL / "wallpaper", daten, alle_monitore=True, status=print)
+    ziel = lively.hud_aktivieren(WURZEL / "wallpaper", alle_monitore=True, status=print)
     print("HUD-Paket:", ziel)
 finally:
     print("\n".join(lively.PROTOKOLL))
@@ -55,7 +53,7 @@ while time.time() < ende and not abrufe:
     time.sleep(1)
 if not abrufe:
     print("Noch keine Abrufe - setze das Wallpaper ein zweites Mal")
-    lively.befehl(daten, "setwp", "--file", str(ziel))
+    lively.befehl("setwp", "--file", str(ziel))
     print(lively.PROTOKOLL[-1])
     ende = time.time() + 30
     while time.time() < ende and not abrufe:
@@ -73,7 +71,7 @@ bild.save(os.environ.get("BILD", "lively_hud.png"))
 stat = ImageStat.Stat(bild.convert("RGB"))
 print("Bildschirmfoto:", bild.size, "Mittelwert RGB:", [round(x) for x in stat.mean])
 klein = bild.convert("RGB").resize((32, 18))
-print("Farben (verkleinert):", sorted(set(klein.getdata()))[:12])
+print("Farben (verkleinert):", sorted(set(klein.getdata()))[:6], "... hell:", sum(1 for p in klein.getdata() if max(p) > 120))
 if not abrufe:
     sys.exit("Das Wallpaper hat den Jarvis-Status nicht abgefragt - HUD laeuft nicht in Lively.")
 print("LIVELY OK")

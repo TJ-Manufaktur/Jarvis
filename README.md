@@ -196,9 +196,8 @@ Jarvis kann unsichtbar im Hintergrund laufen. Als Oberfläche dient dann ein ani
 
 **Kostenlos mit Lively Wallpaper (ohne Wallpaper Engine):**
 1. Einstellungen → Abschnitt **„Wallpaper (HUD)“** → **„Lively einrichten“**.
-2. Jarvis installiert Lively bei Bedarf aus dem Microsoft Store (für dein Benutzerkonto, ohne Adminrechte), lädt
-   Livelys offizielles Steuerprogramm von GitHub (mit Prüfsumme), legt das HUD in Livelys Bibliothek und setzt es
-   als Wallpaper – auf Wunsch auf allen Monitoren.
+2. Jarvis installiert Lively bei Bedarf aus dem Microsoft Store (für dein Benutzerkonto, ohne Adminrechte), legt das
+   HUD in Livelys Bibliothek und setzt es als Wallpaper – auf Wunsch auf allen Monitoren.
 3. Beim Start bringt Jarvis Lively mit und aktualisiert das HUD nach Updates automatisch. Farbe, Größe und Position
    stellst du in Lively beim Wallpaper „Jarvis HUD“ ein. Pausieren bei Spielen/Vollbild regelt Lively selbst.
 Lively ist ein eigenes, quelloffenes Programm (GPL-3, rocksdanister/lively). Jarvis ruft es nur auf.

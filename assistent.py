@@ -2653,8 +2653,6 @@ class App(ctk.CTk):
         if fehlt:
             teile.append("Lively Wallpaper kostenlos aus dem Microsoft Store installieren (fuer dein Benutzerkonto, "
                          "keine Adminrechte, ca. 200 MB)")
-        if not lively.livelycu_pfad(daten_ordner()).exists():
-            teile.append("Livelys offizielles Steuerprogramm von GitHub laden (ca. 10 MB, Pruefsumme wird kontrolliert)")
         teile.append("das Jarvis-HUD in Livelys Bibliothek ablegen und als Wallpaper setzen")
         if not messagebox.askyesno(APP_NAME, "Lively einrichten?\n\nJarvis wird:\n- " + "\n- ".join(teile) +
                                    "\n\nLively ist ein eigenes, quelloffenes Programm (rocksdanister/lively).", parent=self):
@@ -2669,7 +2667,7 @@ class App(ctk.CTk):
                         APP_NAME, "Der Microsoft Store ist geoeffnet. Bitte dort auf 'Herunterladen' klicken und danach "
                                   "in den Einstellungen noch einmal 'Lively einrichten' waehlen.", parent=self))
                     return
-                lively.hud_aktivieren(ressource("wallpaper"), daten_ordner(), alle, self.status)
+                lively.hud_aktivieren(ressource("wallpaper"), alle, self.status)
             except Exception as e:
                 traceback.print_exc()
                 meldung = str(e)
@@ -2696,9 +2694,9 @@ class App(ctk.CTk):
             self.after(200, lambda: self.lively_einrichten(alle=bool(neu.get("wallpaper_alle_monitore", True))))
         elif neu_modus == "lively" and alt.get("wallpaper_alle_monitore") != neu.get("wallpaper_alle_monitore"):
             threading.Thread(target=lambda: self._lively_still(lambda: lively.hud_aktivieren(
-                ressource("wallpaper"), daten_ordner(), bool(neu.get("wallpaper_alle_monitore", True)))), daemon=True).start()
+                ressource("wallpaper"), bool(neu.get("wallpaper_alle_monitore", True)))), daemon=True).start()
         elif alt_modus == "lively" and neu_modus != "lively":
-            threading.Thread(target=lambda: self._lively_still(lambda: lively.hud_entfernen(daten_ordner())),
+            threading.Thread(target=lambda: self._lively_still(lambda: lively.hud_entfernen()),
                              daemon=True).start()
 
     def _lively_still(self, aufgabe):
@@ -2713,7 +2711,7 @@ class App(ctk.CTk):
 
         if sys.platform == "win32" and load_config().get("wallpaper_modus") == "lively":
             threading.Thread(target=lambda: self._lively_still(
-                lambda: lively.hud_aktualisieren(ressource("wallpaper"), daten_ordner())), daemon=True).start()
+                lambda: lively.hud_aktualisieren(ressource("wallpaper"))), daemon=True).start()
 
     # --- Selbst-Ausbau: lokale Skills
     def ausbau_starten(self, auftrag, skill=None):
@@ -5129,6 +5127,10 @@ def selbsttest():
                         json.dumps({"WallpaperDir": str(eigen)}), encoding="utf-8")
                     assert lively.hud_paket_schreiben(ressource("wallpaper")) == eigen / "wallpapers" / "jarvis_hud"
                     assert (eigen / "wallpapers" / "jarvis_hud" / "index.html").exists()
+                    assert not lively.hud_ist_gesetzt()
+                    lively.layout_pfad().write_text(json.dumps([{"LivelyInfoPath": str(eigen / "wallpapers" / "jarvis_hud")}]),
+                                                    encoding="utf-8")
+                    assert lively.hud_ist_gesetzt()
             finally:
                 if alt_env is None:
                     os.environ.pop("LOCALAPPDATA", None)
@@ -5136,7 +5138,7 @@ def selbsttest():
                     os.environ["LOCALAPPDATA"] = alt_env
         seite = Path(ressource(os.path.join("wallpaper", "index.html"))).read_text(encoding="utf-8")
         assert "livelyPropertyListener" in seite and "wallpaperPropertyListener" in seite
-        assert len(lively.LCU_SHA256) == 64 and lively.LCU_URL.startswith("https://github.com/rocksdanister/lively/")
+        assert lively.AUMID.endswith("!App")
         server = hud_server_starten(0)
         try:
             port = server.server_address[1]

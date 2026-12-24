@@ -27,7 +27,8 @@ Persönlicher KI-Desktop-Assistent für Windows (nur privater Gebrauch). Sprache
 - `selbstausbau.py` – baut Skills mit der eingestellten KI, testet sie per `--skilltest` im eigenen Prozess.
   Aendert nie den Kern und laedt nichts hoch. Nicht ohne Auftrag ändern.
 - `lively.py` – Lively Wallpaper (extern, GPL-3, nur aufgerufen): Store-Version installieren, HUD-Paket in Livelys
-  Bibliothek legen (Store-Pfadumleitung beachten), Steuerung ueber Livelycu.exe (gepinnte Version + SHA-256).
+  Bibliothek legen (Store-Pfadumleitung beachten), Befehle per zweitem Start von Lively.exe bzw. bei der Store-App
+  ueber IApplicationActivationManager (Livelycu.exe 2.2.1.0 ist defekt). Erfolg wird ueber WallpaperLayout.json geprueft.
   `tools/lively_ci.py` testet das im Release-Bau. Einstellung `wallpaper_modus`.
 - `updater.py` – Update über GitHub-Releases. Mit Zugangscode (`%LOCALAPPDATA%\Jarvis\zugangscode.txt`) aus dem privaten
   Projekt `TJ-Manufaktur/Jarvis-Updates` per API, sonst öffentlich. Der Code darf nie an die KI (`GEHEIME_DATEIEN`).

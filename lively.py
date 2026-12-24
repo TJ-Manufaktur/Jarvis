@@ -3,24 +3,22 @@
 Lively ist ein eigenes, quelloffenes Programm (GPL-3). Jarvis baut es nicht ein, sondern ruft es nur auf:
 - Installation pro Benutzer ohne Adminrechte ueber die Microsoft-Store-Version (winget, Quelle msstore)
 - Das Jarvis-HUD wird als Wallpaper-Paket in Livelys Bibliothek gelegt (Lively nimmt nur Ordner von dort an)
-- Steuerung ueber Livelycu.exe, das offizielle Kommandozeilen-Werkzeug von Lively. Es wird bei Bedarf aus
-  Livelys GitHub-Release geladen und per SHA-256 geprueft.
+- Steuerung ueber Lively selbst: Ein zweiter Start von Lively.exe mit Befehlen (z. B. "setwp --file ...") reicht
+  diese an das laufende Lively weiter. Bei der Store-Version startet Jarvis die App mit Argumenten ueber die
+  Windows-Schnittstelle IApplicationActivationManager. (Das separate Livelycu.exe ist in Version 2.2.1.0 defekt.)
 """
 
-import io
 import json
 import os
 import shutil
 import subprocess
 import sys
 import time
-import zipfile
 from pathlib import Path
 
 PAKET = "12030rocksdanister.LivelyWallpaper_97hta09mmv6hy"     # Microsoft-Store-Version
 STORE_ID = "9NTM2QC6QWS7"
-LCU_URL = "https://github.com/rocksdanister/lively/releases/download/v2.2.1.0/lively_command_utility.zip"
-LCU_SHA256 = "877d60382592cd00db01d13d6406844455fb2670627d10a16eef4b9c2e57f49f"
+AUMID = PAKET + "!App"
 HUD_ORDNER = "jarvis_hud"
 KEIN_FENSTER = 0x08000000 if sys.platform == "win32" else 0
 
@@ -92,7 +90,7 @@ def starten(warten_s=25):
     if exe:
         subprocess.Popen([str(exe)], creationflags=KEIN_FENSTER)
     elif store_ordner().exists():
-        subprocess.Popen(["explorer.exe", f"shell:AppsFolder\\{PAKET}!App"])
+        _store_app_starten("")
     else:
         raise LivelyFehler("Lively ist nicht installiert.")
     ende = time.time() + warten_s
@@ -184,90 +182,114 @@ def hud_paket_schreiben(quelle):
     return ziel_logisch
 
 
-# ---------------------------------------------------------------- Livelycu
-
-def livelycu_pfad(daten_ordner):
-    return Path(daten_ordner) / "lively" / "Livelycu.exe"
-
-
-def livelycu_holen(daten_ordner, status=None):
-    exe = livelycu_pfad(daten_ordner)
-    if exe.exists():
-        return exe
-    import hashlib
-
-    import requests
-
-    if status:
-        status("Lade das Lively-Steuerprogramm (ca. 10 MB) ...")
-    r = requests.get(LCU_URL, timeout=120, headers={"User-Agent": "Jarvis"})
-    r.raise_for_status()
-    if hashlib.sha256(r.content).hexdigest() != LCU_SHA256:
-        raise LivelyFehler("Das Lively-Steuerprogramm hat eine falsche Pruefsumme und wurde nicht verwendet.")
-    exe.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(io.BytesIO(r.content)) as z:
-        name = next((n for n in z.namelist() if n.lower().endswith("livelycu.exe")), None)
-        if not name:
-            raise LivelyFehler("Livelycu.exe fehlt im Download.")
-        exe.write_bytes(z.read(name))
-    return exe
-
+# ---------------------------------------------------------------- Befehle an Lively
 
 PROTOKOLL = []
 
 
-def befehl(daten_ordner, *argumente, timeout=40):
-    exe = livelycu_pfad(daten_ordner)
-    r = subprocess.run([str(exe), *map(str, argumente)], capture_output=True, text=True, encoding="utf-8",
-                       errors="replace", timeout=timeout, creationflags=KEIN_FENSTER)
-    ausgabe = ((r.stdout or "") + (r.stderr or "")).strip()
-    PROTOKOLL.append(f"livelycu {' '.join(map(str, argumente))} -> {r.returncode}: {ausgabe[:300]}")
-    if "not running" in ausgabe.lower():
-        raise LivelyFehler("Lively laeuft nicht.")
-    return ausgabe
+def _store_app_starten(argumente):
+    """Startet die Store-App mit Argumenten (IApplicationActivationManager::ActivateApplication)."""
+    import ctypes
+
+    import comtypes
+    import comtypes.client
+    from comtypes import COMMETHOD, GUID, HRESULT
+
+    class IApplicationActivationManager(comtypes.IUnknown):
+        _iid_ = GUID("{2e941141-7f97-4756-ba1d-9decde894a3d}")
+        _methods_ = [
+            COMMETHOD([], HRESULT, "ActivateApplication", (["in"], ctypes.c_wchar_p, "appUserModelId"),
+                      (["in"], ctypes.c_wchar_p, "arguments"), (["in"], ctypes.c_int, "options"),
+                      (["out"], ctypes.POINTER(ctypes.c_ulong), "processId")),
+        ]
+
+    comtypes.CoInitialize()
+    try:
+        verwalter = comtypes.client.CreateObject(GUID("{45BA127D-10A8-46EA-8AB7-56EA9078943C}"),
+                                                 interface=IApplicationActivationManager)
+        return verwalter.ActivateApplication(AUMID, argumente, 0)
+    finally:
+        comtypes.CoUninitialize()
+
+
+def befehl(*argumente, timeout=30):
+    """Schickt einen Befehl an das laufende Lively (Lively muss laufen, siehe starten())."""
+    argumente = [str(a) for a in argumente]
+    exe = installer_exe()
+    if exe:
+        r = subprocess.run([str(exe), *argumente], capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=timeout, creationflags=KEIN_FENSTER)
+        PROTOKOLL.append(f"Lively.exe {' '.join(argumente)} -> {r.returncode}")
+    elif store_ordner().exists():
+        pid = _store_app_starten(subprocess.list2cmdline(argumente))
+        PROTOKOLL.append(f"Store-App {' '.join(argumente)} -> Prozess {pid}")
+    else:
+        raise LivelyFehler("Lively ist nicht installiert.")
+    time.sleep(1.5)            # der zweite Prozess reicht den Befehl weiter und beendet sich
+
+
+def layout_pfad():
+    return _daten_physisch() / "WallpaperLayout.json"
+
+
+def hud_ist_gesetzt():
+    """Steht das Jarvis-HUD in Livelys gespeicherter Wallpaper-Belegung?"""
+    try:
+        return HUD_ORDNER.lower() in layout_pfad().read_text(encoding="utf-8-sig").lower()
+    except OSError:
+        return False
+
+
+def _setzen_und_pruefen(ziel, versuche=3):
+    for _ in range(versuche):
+        befehl("setwp", "--file", ziel)
+        ende = time.time() + 12
+        while time.time() < ende:
+            if hud_ist_gesetzt():
+                return True
+            time.sleep(1)
+    raise LivelyFehler("Lively hat das HUD nicht uebernommen. Bitte in Lively unter 'Bibliothek' auf 'Jarvis HUD' "
+                       "klicken und 'Als Hintergrund festlegen' waehlen.")
 
 
 # ---------------------------------------------------------------- Ablauf
 
-def hud_aktivieren(quelle, daten_ordner, alle_monitore=True, status=None):
+def hud_aktivieren(quelle, alle_monitore=True, status=None):
     """Lively starten, HUD-Paket ablegen und als Wallpaper setzen."""
     if not installiert():
         raise LivelyFehler("Lively ist nicht installiert.")
-    livelycu_holen(daten_ordner, status)
     if status:
         status("Starte Lively ...")
     starten()
     ziel = hud_paket_schreiben(quelle)
     if status:
         status("Setze das Jarvis-HUD als Wallpaper ...")
-    befehl(daten_ordner, "app", "--layout", "duplicate" if alle_monitore else "per")
-    befehl(daten_ordner, "setwp", "--file", str(ziel))
+    befehl("app", "--layout", "duplicate" if alle_monitore else "per")
+    _setzen_und_pruefen(ziel)
     return ziel
 
 
-def hud_aktualisieren(quelle, daten_ordner):
+def hud_aktualisieren(quelle):
     """Beim Jarvis-Start: Lively starten (Fenster gleich wieder in den Infobereich) und das HUD-Paket auf den
-    neuesten Stand bringen. Hat sich das HUD durch ein Jarvis-Update geaendert, wird es neu gesetzt."""
-    if not installiert() or not livelycu_pfad(daten_ordner).exists():
+    neuesten Stand bringen. Hat sich das HUD durch ein Jarvis-Update geaendert, wird es neu geladen."""
+    if not installiert():
         return False
     war_aktiv = laeuft()
     alt = logisch_zu_physisch(bibliothek_logisch() / "wallpapers" / HUD_ORDNER) / "index.html"
     vorher = alt.read_bytes() if alt.exists() else b""
     starten()
     if not war_aktiv:
-        befehl(daten_ordner, "app", "--showApp", "false")
+        befehl("app", "--showApp", "false")
     ziel = hud_paket_schreiben(quelle)
+    if not hud_ist_gesetzt():
+        _setzen_und_pruefen(ziel)
+        return True
     if (Path(quelle) / "index.html").read_bytes() != vorher:
-        befehl(daten_ordner, "setwp", "--file", str(ziel))
+        befehl("setwp", "--file", "reload")
         return True
     return False
 
 
-def hud_entfernen(daten_ordner):
-    if livelycu_pfad(daten_ordner).exists() and laeuft():
-        befehl(daten_ordner, "closewp", "--monitor", "-1")
-
-
-def hud_neu_laden(daten_ordner):
-    if livelycu_pfad(daten_ordner).exists() and laeuft():
-        befehl(daten_ordner, "setwp", "--file", "reload")
+def hud_entfernen():
+    if installiert() and laeuft():
+        befehl("closewp", "--monitor", "-1")
