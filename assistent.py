@@ -28,7 +28,7 @@ import customtkinter as ctk
 from tkinter import filedialog, messagebox
 
 APP_NAME = "Jarvis"
-APP_VERSION = "1.9.0"
+APP_VERSION = "1.9.1"
 
 
 def ressource(name):
@@ -2648,11 +2648,11 @@ class App(ctk.CTk):
         if sys.platform != "win32":
             messagebox.showinfo(APP_NAME, "Lively gibt es nur unter Windows.", parent=self)
             return
-        fehlt = not lively.installiert()
+        fehlt = lively.installer_exe() is None     # die kostenlose GitHub-Version wird bevorzugt
         teile = []
         if fehlt:
-            teile.append("Lively Wallpaper kostenlos aus dem Microsoft Store installieren (fuer dein Benutzerkonto, "
-                         "keine Adminrechte, ca. 200 MB)")
+            teile.append("Lively Wallpaper (kostenlos, Open Source) von der offiziellen GitHub-Seite laden und fuer "
+                         "dein Benutzerkonto installieren (ca. 220 MB, keine Adminrechte, Pruefsumme wird kontrolliert)")
         teile.append("das Jarvis-HUD in Livelys Bibliothek ablegen und als Wallpaper setzen")
         if not messagebox.askyesno(APP_NAME, "Lively einrichten?\n\nJarvis wird:\n- " + "\n- ".join(teile) +
                                    "\n\nLively ist ein eigenes, quelloffenes Programm (rocksdanister/lively).", parent=self):
@@ -2661,12 +2661,8 @@ class App(ctk.CTk):
 
         def arbeiten():
             try:
-                if fehlt and not lively.installieren(self.status):
-                    self.status("Lively bitte im Store installieren.")
-                    self.im_ui(lambda: messagebox.showinfo(
-                        APP_NAME, "Der Microsoft Store ist geoeffnet. Bitte dort auf 'Herunterladen' klicken und danach "
-                                  "in den Einstellungen noch einmal 'Lively einrichten' waehlen.", parent=self))
-                    return
+                if fehlt:
+                    lively.installieren(self.status)
                 lively.hud_aktivieren(ressource("wallpaper"), alle, self.status)
             except Exception as e:
                 traceback.print_exc()
@@ -4295,7 +4291,7 @@ class EinstellungsFenster(ctk.CTkToplevel):
         ctk.CTkCheckBox(rahmen, text="Antworten vorlesen", variable=self.vorlesen_var).pack(anchor="w", padx=8, pady=(12, 0))
         ctk.CTkLabel(rahmen, text="Wallpaper (HUD)", font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=8, pady=(16, 0))
         ctk.CTkLabel(rahmen, text="Das Jarvis-HUD als Live-Wallpaper: mit Wallpaper Engine (kostenpflichtig) oder mit "
-                                  "Lively (kostenlos, ohne Adminrechte, Jarvis richtet es ein).", text_color="gray",
+                                  "Lively (kostenlos, Open Source, ohne Adminrechte, Jarvis richtet es ein).", text_color="gray",
                      anchor="w", justify="left", wraplength=480).pack(fill="x", padx=8)
         self.wp_modi = {"wallpaper_engine": "Wallpaper Engine", "lively": "Lively (kostenlos)", "aus": "Aus"}
         self.wp_var = ctk.StringVar(value=self.wp_modi.get(cfg.get("wallpaper_modus", "wallpaper_engine"), "Wallpaper Engine"))

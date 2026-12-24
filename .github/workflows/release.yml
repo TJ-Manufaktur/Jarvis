@@ -264,14 +264,10 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - name: Lively installieren
+      - name: Lively installieren (wie Jarvis: GitHub-Version, nur fuer diesen Benutzer)
         run: |
           pip install -q requests pillow psutil
-          $url = "https://github.com/rocksdanister/lively/releases/download/v2.2.1.0/lively_setup_x86_full_v2210.exe"
-          Invoke-WebRequest $url -OutFile "$env:TEMP\lively_setup.exe"
-          $p = Start-Process "$env:TEMP\lively_setup.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/ALLUSERS" -PassThru
-          if (-not $p.WaitForExit(600000)) { throw "Lively-Installer hängt" }
-          Get-ChildItem "$env:ProgramFiles\Lively Wallpaper", "${env:ProgramFiles(x86)}\Lively Wallpaper" -Filter Lively.exe -ErrorAction SilentlyContinue | Select-Object FullName
+          python -c "import lively; lively.installieren(print); print('Installiert:', lively.installer_exe())"
       - name: HUD mit Lively setzen
         timeout-minutes: 6
         run: python tools/lively_ci.py

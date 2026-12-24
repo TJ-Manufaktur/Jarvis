@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.9.1
+- Lively wird jetzt direkt von Livelys offizieller GitHub-Seite installiert (kostenlose Open-Source-Version, nur für dein Benutzerkonto, ohne Adminrechte, mit Prüfsumme) – ohne Microsoft Store
+
 ## 1.9.0
 - HUD-Wallpaper jetzt auch kostenlos mit Lively Wallpaper, ohne Wallpaper Engine
 - Einstellungen: Wallpaper Engine, Lively oder aus; „Lively einrichten“ installiert Lively ohne Adminrechte aus dem Microsoft Store und setzt das HUD

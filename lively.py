@@ -1,7 +1,8 @@
 """Lively Wallpaper als kostenlose Alternative zu Wallpaper Engine.
 
 Lively ist ein eigenes, quelloffenes Programm (GPL-3). Jarvis baut es nicht ein, sondern ruft es nur auf:
-- Installation pro Benutzer ohne Adminrechte ueber die Microsoft-Store-Version (winget, Quelle msstore)
+- Installation pro Benutzer ohne Adminrechte: offizieller Installer von Livelys GitHub-Seite (gepinnte Version,
+  SHA-256 geprueft), Option /CURRENTUSER. Eine vorhandene Store-Version wird ebenfalls erkannt.
 - Das Jarvis-HUD wird als Wallpaper-Paket in Livelys Bibliothek gelegt (Lively nimmt nur Ordner von dort an)
 - Steuerung ueber Lively selbst: Ein zweiter Start von Lively.exe mit Befehlen (z. B. "setwp --file ...") reicht
   diese an das laufende Lively weiter. Bei der Store-Version startet Jarvis die App mit Argumenten ueber die
@@ -19,6 +20,8 @@ from pathlib import Path
 PAKET = "12030rocksdanister.LivelyWallpaper_97hta09mmv6hy"     # Microsoft-Store-Version
 STORE_ID = "9NTM2QC6QWS7"
 AUMID = PAKET + "!App"
+INSTALLER_URL = "https://github.com/rocksdanister/lively/releases/download/v2.2.1.0/lively_setup_x86_full_v2210.exe"
+INSTALLER_SHA256 = "98f4e96bb8e2c416384eeaf48016eadaea9dce8263b8d212052775ebcf2d7e34"
 HUD_ORDNER = "jarvis_hud"
 KEIN_FENSTER = 0x08000000 if sys.platform == "win32" else 0
 
@@ -118,20 +121,37 @@ def befehlskanal_bereit(warten_s=30):
 
 
 def installieren(status=None):
-    """Store-Version pro Benutzer installieren (ohne Adminrechte). Gibt True zurueck, wenn es geklappt hat."""
+    """Offizielle, kostenlose Lively-Version von GitHub fuer den aktuellen Benutzer installieren (ohne Adminrechte).
+    Gibt True zurueck, wenn Lively danach installiert ist."""
+    import hashlib
+    import tempfile
+
+    import requests
+
+    ziel = Path(tempfile.gettempdir()) / "lively_setup_v2210.exe"
+    h = hashlib.sha256()
+    with requests.get(INSTALLER_URL, stream=True, timeout=60, headers={"User-Agent": "Jarvis"}) as r:
+        r.raise_for_status()
+        gesamt = int(r.headers.get("Content-Length") or 0)
+        fertig = 0
+        with open(ziel, "wb") as f:
+            for stueck in r.iter_content(1 << 20):
+                f.write(stueck)
+                h.update(stueck)
+                fertig += len(stueck)
+                if status and gesamt:
+                    status(f"Lade Lively Wallpaper ... {fertig * 100 // gesamt} %")
+    if h.hexdigest() != INSTALLER_SHA256:
+        ziel.unlink(missing_ok=True)
+        raise LivelyFehler("Der Lively-Download hat eine falsche Pruefsumme und wurde nicht installiert.")
     if status:
-        status("Lively wird aus dem Microsoft Store installiert ...")
-    if shutil.which("winget"):
-        r = subprocess.run(["winget", "install", "--id", STORE_ID, "--source", "msstore", "--accept-package-agreements",
-                            "--accept-source-agreements", "--silent"], capture_output=True, text=True, encoding="utf-8",
-                           errors="replace", timeout=900, creationflags=KEIN_FENSTER)
-        if installiert():
-            return True
-        if r.returncode not in (0,):
-            pass
-    # Ausweichweg: Store-Seite oeffnen, der Nutzer klickt auf "Herunterladen"
-    os.startfile(f"ms-windows-store://pdp/?ProductId={STORE_ID}")
-    return False
+        status("Installiere Lively Wallpaper (fuer dein Benutzerkonto) ...")
+    r = subprocess.run([str(ziel), "/CURRENTUSER", "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"],
+                       timeout=900, creationflags=KEIN_FENSTER)
+    ziel.unlink(missing_ok=True)
+    if not installiert():
+        raise LivelyFehler(f"Die Lively-Installation hat nicht geklappt (Code {r.returncode}).")
+    return True
 
 
 # ---------------------------------------------------------------- Pfade
