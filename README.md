@@ -194,6 +194,16 @@ Jarvis kann unsichtbar im Hintergrund laufen. Als Oberfläche dient dann ein ani
 2. `index.html` im Wallpaper-Ordner auswählen. Den Ordner öffnest du in Jarvis unter **Einstellungen → „Wallpaper-Ordner öffnen“** oder über das Startmenü (**„Jarvis HUD-Wallpaper-Ordner“**). Normalerweise: `%LOCALAPPDATA%\Programs\Jarvis\_internal\wallpaper\index.html`.
 3. Rechts in den Wallpaper-Einstellungen kannst du **Farbe, Größe und Position** (Mitte/Links/Rechts) anpassen.
 
+**Kostenlos mit Lively Wallpaper (ohne Wallpaper Engine):**
+1. Einstellungen → Abschnitt **„Wallpaper (HUD)“** → **„Lively einrichten“**.
+2. Jarvis installiert Lively bei Bedarf aus dem Microsoft Store (für dein Benutzerkonto, ohne Adminrechte), lädt
+   Livelys offizielles Steuerprogramm von GitHub (mit Prüfsumme), legt das HUD in Livelys Bibliothek und setzt es
+   als Wallpaper – auf Wunsch auf allen Monitoren.
+3. Beim Start bringt Jarvis Lively mit und aktualisiert das HUD nach Updates automatisch. Farbe, Größe und Position
+   stellst du in Lively beim Wallpaper „Jarvis HUD“ ein. Pausieren bei Spielen/Vollbild regelt Lively selbst.
+Lively ist ein eigenes, quelloffenes Programm (GPL-3, rocksdanister/lively). Jarvis ruft es nur auf.
+Stellst du in Jarvis „Wallpaper Engine“ oder „Aus“ ein, schließt Jarvis das HUD in Lively wieder.
+
 Ohne Wallpaper Engine kannst du `wallpaper\index.html` auch einfach im Browser öffnen (F11 für Vollbild). Mit `index.html?demo` läuft eine Vorführung ohne Jarvis.
 
 **Jarvis in den Hintergrund schicken:**

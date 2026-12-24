@@ -74,7 +74,7 @@ jobs:
             --collect-all pvporcupine --collect-all edge_tts --collect-all speech_recognition `
             --hidden-import pyttsx3.drivers --hidden-import pyttsx3.drivers.sapi5 `
             --hidden-import pystray._win32 --hidden-import psutil --hidden-import updater --hidden-import selbstausbau --hidden-import persoenlichkeit --hidden-import spotify --hidden-import spotify_test --collect-all pycaw --hidden-import comtypes.stream `
-            --hidden-import alltag --hidden-import alltag_test --hidden-import stimmprofile --collect-all sherpa_onnx --hidden-import chatgpt_abo --hidden-import chatgpt_test --hidden-import bedienen --collect-all uiautomation --hidden-import skills --hidden-import csv --hidden-import sqlite3 --hidden-import xml.etree.ElementTree --hidden-import calendar --hidden-import statistics --hidden-import uuid --hidden-import zipfile `
+            --hidden-import alltag --hidden-import alltag_test --hidden-import stimmprofile --collect-all sherpa_onnx --hidden-import chatgpt_abo --hidden-import chatgpt_test --hidden-import bedienen --collect-all uiautomation --hidden-import skills --hidden-import lively --hidden-import csv --hidden-import sqlite3 --hidden-import xml.etree.ElementTree --hidden-import calendar --hidden-import statistics --hidden-import uuid --hidden-import zipfile `
             assistent.py
 
       - name: Selbsttest der fertigen .exe
@@ -249,3 +249,41 @@ jobs:
           New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\Jarvis" | Out-Null
           $env:GH_TOKEN | Out-File -Encoding ascii -NoNewline "$env:LOCALAPPDATA\Jarvis\zugangscode.txt"
           python -c "import updater as u; r=u.check('0.0.1'); assert r.get('privat') and r['available'], r; p=u.download_setup(r); print('Update mit Zugangscode ok:', r['latest'], p)"
+
+  # Prüft das HUD mit Lively Wallpaper: Lively installieren, HUD über lively.py setzen, prüfen ob die Seite den
+  # Jarvis-Status abfragt, Bildschirmfoto als Artefakt. Blockiert das Release nicht.
+  lively-test:
+    needs: build
+    runs-on: windows-latest
+    continue-on-error: true
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Lively installieren
+        run: |
+          pip install -q requests pillow psutil
+          $url = "https://github.com/rocksdanister/lively/releases/download/v2.2.1.0/lively_setup_x86_full_v2210.exe"
+          Invoke-WebRequest $url -OutFile "$env:TEMP\lively_setup.exe"
+          $p = Start-Process "$env:TEMP\lively_setup.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/ALLUSERS" -PassThru
+          if (-not $p.WaitForExit(600000)) { throw "Lively-Installer hängt" }
+          Get-ChildItem "$env:ProgramFiles\Lively Wallpaper", "${env:ProgramFiles(x86)}\Lively Wallpaper" -Filter Lively.exe -ErrorAction SilentlyContinue | Select-Object FullName
+      - name: HUD mit Lively setzen
+        timeout-minutes: 6
+        run: python tools/lively_ci.py
+        env:
+          BILD: lively_hud.png
+      - name: Lively-Protokoll
+        if: always()
+        run: |
+          Get-ChildItem "$env:LOCALAPPDATA\Lively Wallpaper\logs" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1 | ForEach-Object { Get-Content $_.FullName -Tail 40 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lively-hud
+          path: lively_hud.png
+          retention-days: 7

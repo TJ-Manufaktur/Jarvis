@@ -28,7 +28,7 @@ import customtkinter as ctk
 from tkinter import filedialog, messagebox
 
 APP_NAME = "Jarvis"
-APP_VERSION = "1.8.1"
+APP_VERSION = "1.9.0"
 
 
 def ressource(name):
@@ -103,7 +103,9 @@ DEFAULT_CONFIG = {
     "gespraechsmodus": False,    # nach JEDER gesprochenen Antwort kurz weiter zuhoeren
     "zuhoer_sekunden": 7,        # so lange wartet er nach seiner Antwort, ob du etwas sagst
     "zuhoer_ton": False,         # leiser Ton, wenn er weiter zuhoert
-    "skills_aus": [],            # ausgeschaltete selbst gebaute Skills (Ordnernamen in Installationsordner\\Skills)
+    "skills_aus": [],
+    "wallpaper_modus": "wallpaper_engine",   # wallpaper_engine | lively (kostenlos) | aus
+    "wallpaper_alle_monitore": True,            # ausgeschaltete selbst gebaute Skills (Ordnernamen in Installationsordner\\Skills)
 }
 
 STIMMEN = {
@@ -2349,9 +2351,19 @@ def hud_server_starten(port):
             self.send_response(200)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Private-Network", "true")
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(inhalt)
+
+        def do_OPTIONS(self):
+            # Vorab-Anfrage von Browser-Engines (Lively/WebView2) fuer lokale Adressen
+            self.send_response(204)
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "GET")
+            self.send_header("Access-Control-Allow-Headers", "*")
+            self.send_header("Access-Control-Allow-Private-Network", "true")
+            self.end_headers()
 
         def log_message(self, *args):
             pass
@@ -2430,6 +2442,7 @@ class App(ctk.CTk):
         self.nachfrage_laeuft = False   # hoert gerade ohne "Hey Jarvis" weiter zu
         self.ausbau_laeuft = False
         skills_laden()   # selbst gebaute Skills aus Installationsordner\Skills
+        self.after(3000, self._lively_beim_start)
         self.lern_zaehler = 0
         self.lern_laeuft = threading.Lock()
         global ERSATZSTIMME_HINWEIS
@@ -2626,6 +2639,81 @@ class App(ctk.CTk):
         self.nach_antwort = lambda: self.update_installieren(info)
         return (f"Version {info['latest']} ist verfuegbar, {anrede}. Ich lade sie jetzt herunter und starte danach neu. "
                 "Einstellungen und Gedaechtnis bleiben erhalten.")
+
+    # --- Wallpaper ueber Lively
+    def lively_einrichten(self, alle=True):
+        """Lively bei Bedarf installieren und das HUD als Wallpaper setzen (UI-Thread)."""
+        import lively
+
+        if sys.platform != "win32":
+            messagebox.showinfo(APP_NAME, "Lively gibt es nur unter Windows.", parent=self)
+            return
+        fehlt = not lively.installiert()
+        teile = []
+        if fehlt:
+            teile.append("Lively Wallpaper kostenlos aus dem Microsoft Store installieren (fuer dein Benutzerkonto, "
+                         "keine Adminrechte, ca. 200 MB)")
+        if not lively.livelycu_pfad(daten_ordner()).exists():
+            teile.append("Livelys offizielles Steuerprogramm von GitHub laden (ca. 10 MB, Pruefsumme wird kontrolliert)")
+        teile.append("das Jarvis-HUD in Livelys Bibliothek ablegen und als Wallpaper setzen")
+        if not messagebox.askyesno(APP_NAME, "Lively einrichten?\n\nJarvis wird:\n- " + "\n- ".join(teile) +
+                                   "\n\nLively ist ein eigenes, quelloffenes Programm (rocksdanister/lively).", parent=self):
+            return
+        self.lively_gerade_eingerichtet = True
+
+        def arbeiten():
+            try:
+                if fehlt and not lively.installieren(self.status):
+                    self.status("Lively bitte im Store installieren.")
+                    self.im_ui(lambda: messagebox.showinfo(
+                        APP_NAME, "Der Microsoft Store ist geoeffnet. Bitte dort auf 'Herunterladen' klicken und danach "
+                                  "in den Einstellungen noch einmal 'Lively einrichten' waehlen.", parent=self))
+                    return
+                lively.hud_aktivieren(ressource("wallpaper"), daten_ordner(), alle, self.status)
+            except Exception as e:
+                traceback.print_exc()
+                meldung = str(e)
+                self.status("Lively-Einrichtung fehlgeschlagen.")
+                self.im_ui(lambda: messagebox.showerror(APP_NAME, f"Lively-Einrichtung fehlgeschlagen:\n\n{meldung}", parent=self))
+                return
+            basis = load_json(CONFIG_PATH, {})
+            basis["wallpaper_modus"], basis["wallpaper_alle_monitore"] = "lively", bool(alle)
+            save_json(CONFIG_PATH, basis)
+            self.status("Das Jarvis-HUD laeuft jetzt als Lively-Wallpaper.")
+
+        threading.Thread(target=arbeiten, daemon=True).start()
+
+    def wallpaper_geaendert(self, alt, neu):
+        """Nach dem Speichern der Einstellungen: Lively ein- oder ausschalten."""
+        import lively
+
+        if sys.platform != "win32":
+            return
+        alt_modus, neu_modus = alt.get("wallpaper_modus"), neu.get("wallpaper_modus")
+        if neu_modus == "lively" and getattr(self, "lively_gerade_eingerichtet", False):
+            return       # wurde eben schon ueber den Knopf eingerichtet
+        if neu_modus == "lively" and (alt_modus != "lively" or not lively.installiert()):
+            self.after(200, lambda: self.lively_einrichten(alle=bool(neu.get("wallpaper_alle_monitore", True))))
+        elif neu_modus == "lively" and alt.get("wallpaper_alle_monitore") != neu.get("wallpaper_alle_monitore"):
+            threading.Thread(target=lambda: self._lively_still(lambda: lively.hud_aktivieren(
+                ressource("wallpaper"), daten_ordner(), bool(neu.get("wallpaper_alle_monitore", True)))), daemon=True).start()
+        elif alt_modus == "lively" and neu_modus != "lively":
+            threading.Thread(target=lambda: self._lively_still(lambda: lively.hud_entfernen(daten_ordner())),
+                             daemon=True).start()
+
+    def _lively_still(self, aufgabe):
+        try:
+            aufgabe()
+        except Exception as e:
+            traceback.print_exc()
+            self.status(f"Lively: {e}")
+
+    def _lively_beim_start(self):
+        import lively
+
+        if sys.platform == "win32" and load_config().get("wallpaper_modus") == "lively":
+            threading.Thread(target=lambda: self._lively_still(
+                lambda: lively.hud_aktualisieren(ressource("wallpaper"), daten_ordner())), daemon=True).start()
 
     # --- Selbst-Ausbau: lokale Skills
     def ausbau_starten(self, auftrag, skill=None):
@@ -4207,6 +4295,21 @@ class EinstellungsFenster(ctk.CTkToplevel):
 
         self.vorlesen_var = ctk.BooleanVar(value=bool(cfg.get("sprachausgabe", True)))
         ctk.CTkCheckBox(rahmen, text="Antworten vorlesen", variable=self.vorlesen_var).pack(anchor="w", padx=8, pady=(12, 0))
+        ctk.CTkLabel(rahmen, text="Wallpaper (HUD)", font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=8, pady=(16, 0))
+        ctk.CTkLabel(rahmen, text="Das Jarvis-HUD als Live-Wallpaper: mit Wallpaper Engine (kostenpflichtig) oder mit "
+                                  "Lively (kostenlos, ohne Adminrechte, Jarvis richtet es ein).", text_color="gray",
+                     anchor="w", justify="left", wraplength=480).pack(fill="x", padx=8)
+        self.wp_modi = {"wallpaper_engine": "Wallpaper Engine", "lively": "Lively (kostenlos)", "aus": "Aus"}
+        self.wp_var = ctk.StringVar(value=self.wp_modi.get(cfg.get("wallpaper_modus", "wallpaper_engine"), "Wallpaper Engine"))
+        wp_zeile = ctk.CTkFrame(rahmen, fg_color="transparent")
+        wp_zeile.pack(fill="x", padx=8, pady=(6, 0))
+        ctk.CTkOptionMenu(wp_zeile, values=list(self.wp_modi.values()), variable=self.wp_var, width=190).pack(side="left")
+        ctk.CTkButton(wp_zeile, text="Lively einrichten", width=140,
+                      command=lambda: (self.wp_var.set(self.wp_modi["lively"]),
+                                       master.lively_einrichten(alle=bool(self.wp_alle_var.get())))).pack(side="left", padx=(6, 0))
+        self.wp_alle_var = ctk.BooleanVar(value=bool(cfg.get("wallpaper_alle_monitore", True)))
+        ctk.CTkCheckBox(rahmen, text="Auf allen Monitoren anzeigen", variable=self.wp_alle_var).pack(anchor="w", padx=8, pady=(6, 0))
+
         ctk.CTkLabel(rahmen, text="PC bedienen", font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=8, pady=(16, 0))
         ctk.CTkLabel(rahmen, text="Jarvis kann Fenster, Programme, Maus, Tastatur, Befehle und Dateien bedienen - ohne Adminrechte. "
                                   "Notbremse: Maus in die obere linke Bildschirmecke, Esc im Jarvis-Fenster oder 'Stopp'. "
@@ -4411,6 +4514,8 @@ class EinstellungsFenster(ctk.CTkToplevel):
         cfg["unterbrechen"] = bool(self.unterbrechen_var.get())
         cfg["nachfrage_zuhoeren"] = bool(self.nachfrage_var.get())
         cfg["befehle_ohne_rueckfrage"] = bool(self.befehle_frei_var.get())
+        cfg["wallpaper_modus"] = next((k for k, v in self.wp_modi.items() if v == self.wp_var.get()), "wallpaper_engine")
+        cfg["wallpaper_alle_monitore"] = bool(self.wp_alle_var.get())
         cfg["gespraechsmodus"] = bool(self.gespraech_var.get())
         cfg["zuhoer_ton"] = bool(self.zuhoerton_var.get())
         try:
@@ -4461,8 +4566,10 @@ class EinstellungsFenster(ctk.CTkToplevel):
         except ValueError as e:
             messagebox.showerror(APP_NAME, str(e), parent=self)
             return
+        alt = load_config()
         config_speichern(cfg)
         mikrofon_einstellen(cfg)
+        self.master.wallpaper_geaendert(alt, cfg)
         self.destroy()
 
     def destroy(self):
@@ -4993,6 +5100,55 @@ def selbsttest():
                     os.environ["LOCALAPPDATA"] = alt_env
 
     pruefe("Zugangscode fuer Updates (privates Update-Projekt)", zugang_test)
+
+    def lively_test():
+        """Lively: Paket in der Bibliothek (Store-Umleitung), Einstellungen, HUD-Seite, Schnittstelle fuer WebView2."""
+        import lively
+        import urllib.request
+
+        alt_env = os.environ.get("LOCALAPPDATA")
+        with tempfile.TemporaryDirectory() as ordner:
+            os.environ["LOCALAPPDATA"] = ordner
+            try:
+                paket = Path(ordner) / "Packages" / lively.PAKET
+                (paket / "LocalCache" / "Local" / "Lively Wallpaper").mkdir(parents=True)
+                if lively.installer_exe() is None:
+                    assert lively.store_ordner().exists() and lively.installiert()
+                    ziel = lively.hud_paket_schreiben(ressource("wallpaper"))
+                    assert ziel == Path(ordner) / "Lively Wallpaper" / "Library" / "wallpapers" / "jarvis_hud", ziel
+                    echt = paket / "LocalCache" / "Local" / "Lively Wallpaper" / "Library" / "wallpapers" / "jarvis_hud"
+                    info = json.loads((echt / "LivelyInfo.json").read_text(encoding="utf-8"))
+                    assert info["Type"] == 1 and info["FileName"] == "index.html" and (echt / "index.html").exists()
+                    eig = echt / "LivelyProperties.json"
+                    eig.write_text('{"hudfarbe": {"type": "color", "value": "#ff0000", "text": "x"}}', encoding="utf-8")
+                    lively.hud_paket_schreiben(ressource("wallpaper"))
+                    assert "#ff0000" in eig.read_text(encoding="utf-8"), "Nutzer-Einstellungen ueberschrieben"
+                    # eigener Bibliotheksordner aus Livelys Settings.json
+                    eigen = Path(ordner) / "MeineWallpaper"
+                    (paket / "LocalCache" / "Local" / "Lively Wallpaper" / "Settings.json").write_text(
+                        json.dumps({"WallpaperDir": str(eigen)}), encoding="utf-8")
+                    assert lively.hud_paket_schreiben(ressource("wallpaper")) == eigen / "wallpapers" / "jarvis_hud"
+                    assert (eigen / "wallpapers" / "jarvis_hud" / "index.html").exists()
+            finally:
+                if alt_env is None:
+                    os.environ.pop("LOCALAPPDATA", None)
+                else:
+                    os.environ["LOCALAPPDATA"] = alt_env
+        seite = Path(ressource(os.path.join("wallpaper", "index.html"))).read_text(encoding="utf-8")
+        assert "livelyPropertyListener" in seite and "wallpaperPropertyListener" in seite
+        assert len(lively.LCU_SHA256) == 64 and lively.LCU_URL.startswith("https://github.com/rocksdanister/lively/")
+        server = hud_server_starten(0)
+        try:
+            port = server.server_address[1]
+            anfrage = urllib.request.Request(f"http://127.0.0.1:{port}/status", method="OPTIONS")
+            with urllib.request.urlopen(anfrage, timeout=5) as r:
+                assert r.headers.get("Access-Control-Allow-Private-Network") == "true"
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/status", timeout=5) as r:
+                assert r.headers.get("Access-Control-Allow-Origin") == "*" and json.loads(r.read())
+        finally:
+            server.shutdown()
+
+    pruefe("Lively-Wallpaper (Paket, Einstellungen, HUD-Schnittstelle)", lively_test)
 
     def sync_test():
         text = "Angenehme 21,5 Grad, Sir. Die Heizung laeuft."

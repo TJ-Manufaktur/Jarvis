@@ -1,5 +1,11 @@
 # Änderungen
 
+## 1.9.0
+- HUD-Wallpaper jetzt auch kostenlos mit Lively Wallpaper, ohne Wallpaper Engine
+- Einstellungen: Wallpaper Engine, Lively oder aus; „Lively einrichten“ installiert Lively ohne Adminrechte aus dem Microsoft Store und setzt das HUD
+- Auf Wunsch auf allen Monitoren, nach Jarvis-Updates wird das HUD in Lively automatisch aktualisiert
+- Farbe, Größe und Position lassen sich auch in Lively einstellen
+
 ## 1.8.1
 - Release-Test angepasst: prüft im privaten Projekt das Setup mit Zugangscode
 
