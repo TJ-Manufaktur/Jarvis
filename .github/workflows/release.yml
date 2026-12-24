@@ -264,7 +264,7 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - name: Lively installieren (wie Jarvis: GitHub-Version, nur fuer diesen Benutzer)
+      - name: Lively installieren wie Jarvis (GitHub-Version, nur fuer diesen Benutzer)
         run: |
           pip install -q requests pillow psutil
           python -c "import lively; lively.installieren(print); print('Installiert:', lively.installer_exe())"
