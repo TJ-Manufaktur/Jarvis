@@ -146,6 +146,7 @@ end;
 procedure CodeVorbereiten;
 var
   Param: String;
+  Gespeichert: AnsiString;
 begin
   ExtractTemporaryFile('zugang.ps1');
   Param := Trim(ExpandConstant('{param:CODE|}'));
@@ -159,12 +160,16 @@ begin
     'Jarvis gibt es nur auf Einladung.',
     'Bitte gib den Zugangscode ein, den du bekommen hast. Du brauchst ihn nur einmal – ' +
     'Updates kommen danach automatisch.');
-  CodePage.Add('Zugangscode:', False);
+  CodePage.Add('Zugangscode:', True);
+  { Bereits gespeicherten Code vorausfuellen (verdeckt) - so sieht man die Seite, muss aber nichts tippen }
+  if CodeBekannt and LoadStringFromFile(ExpandConstant('{tmp}\code.txt'), Gespeichert) then
+    CodePage.Values[0] := Trim(String(Gespeichert));
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
-  Result := (PageID = CodePage.ID) and CodeBekannt;
+  { Nur stille Installationen (Updates aus Jarvis) ueberspringen die Code-Seite }
+  Result := (PageID = CodePage.ID) and CodeBekannt and WizardSilent;
 end;
 #endif
 

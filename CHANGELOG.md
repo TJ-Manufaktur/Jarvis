@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.9.3
+- Setup zeigt bei Installation per Doppelklick immer die Zugangscode-Seite (ein gespeicherter Code ist verdeckt vorausgefüllt); automatische Updates laufen weiter ohne Nachfrage
+
 ## 1.9.2
 - Einstellungen übersichtlich in Reitern: KI, Persönlichkeit, Sprache, Profile, Dienste, Desktop, System
 - Jeder Reiter mit kurzer Erklärung und eigenem Bildlauf; Test-Knöpfe direkt beim passenden Bereich
