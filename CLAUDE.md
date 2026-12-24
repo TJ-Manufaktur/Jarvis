@@ -22,6 +22,10 @@ Persönlicher KI-Desktop-Assistent für Windows (nur privater Gebrauch). Sprache
   Google (OAuth Desktop mit PKCE, Zugangsdatei `google_client.json` für alle Profile), Apple/iCloud (CalDAV, App-Passwort mit DPAPI),
   Home Assistant (`/api/calendars`, Eintragen über `calendar.create_event`) und iCal-Adressen (nur lesen).
   Ändern/Löschen nur mit Bestätigung. `kalender_test.py` simuliert alle Dienste für den Selbsttest.
+- `twitch.py` – Twitch-Chat (Device Code Flow, öffentliche App ohne Secret, EventSub-WebSocket `channel.chat.message` über aiohttp,
+  Senden über `helix/chat/messages` mit Präfix `[Jarvis]`). `StreamChat` in `assistent.py`: Befehl, Rechte, Abklingzeiten,
+  KI-Antwort ohne Werkzeuge. OBS-Overlay: HUD-Server liefert `wallpaper/index.html` unter `/obs` (durchsichtig).
+  `twitch_test.py` simuliert Twitch inkl. WebSocket.
 - `chatgpt_abo.py` – KI-Anbieter „ChatGPT über das Plus/Pro-Abo“ über OpenAIs offizielles „Sign in with ChatGPT“ (Responses API, stream=true, store=false); `chatgpt_test.py` simuliert Anmeldung und API. Hintergrund-Nutzung nur mit Zustimmung (`chatgpt_hintergrund`).
 - `bedienen.py` – PC bedienen ohne Adminrechte: Fenster anordnen (Monitore, andocken), Maus/Tastatur per SendInput,
   Bedienelemente per UI Automation (`uiautomation`, optional), PowerShell-Befehle, Dateien (Loeschen in den Papierkorb).

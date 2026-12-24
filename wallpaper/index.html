@@ -17,6 +17,13 @@
 
 const einstellungen = { farbe: [0.25, 0.82, 1.0], groesse: 1.0, position: "mitte", port: 8765 };
 const demo = location.search.includes("demo");
+// OBS-Overlay (Browserquelle http://127.0.0.1:8765/obs): durchsichtiger Hintergrund, Port aus der Adresse
+const obs = /^\/obs\/?$/.test(location.pathname) || location.search.includes("obs");
+if (obs) {
+  document.documentElement.style.background = "transparent";
+  document.body.style.background = "transparent";
+  if (location.protocol.startsWith("http") && location.port) einstellungen.port = Number(location.port);
+}
 
 // Wallpaper-Engine-Einstellungen
 window.wallpaperPropertyListener = {
@@ -66,6 +73,7 @@ function groesseAnpassen() {
 function hintergrundZeichnen() {
   if (!B) return;
   hgx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (obs) { hgx.clearRect(0, 0, B, H); return; }
   const g = hgx.createRadialGradient(B * 0.5, H * 0.5, 0, B * 0.5, H * 0.5, Math.max(B, H) * 0.75);
   g.addColorStop(0, "#06121c"); g.addColorStop(0.55, "#030a11"); g.addColorStop(1, "#000000");
   hgx.fillStyle = g; hgx.fillRect(0, 0, B, H);
@@ -216,6 +224,7 @@ function zeichnen(jetzt) {
   const zeit = (jetzt - t0) / 1000;
   const z = status.online ? status.zustand : "offline";
 
+  ctx.clearRect(0, 0, B, H);
   ctx.drawImage(hg, 0, 0, B, H);
 
   // Zielwerte je Zustand
@@ -366,11 +375,11 @@ function zeichnen(jetzt) {
   ctx.fillText(`KERN ${status.modell ? status.modell.toUpperCase() : "--"}`, B - 40, py + 232);
   ctx.textAlign = "left";
 
-  // Abtastlinie
+  // Abtastlinie (nicht im OBS-Overlay)
   const sy = (zeit * 60) % (H + 200) - 100;
   const sl = ctx.createLinearGradient(0, sy - 40, 0, sy + 40);
   sl.addColorStop(0, farbe(0)); sl.addColorStop(0.5, farbe(0.035)); sl.addColorStop(1, farbe(0));
-  ctx.fillStyle = sl; ctx.fillRect(0, sy - 40, B, 80);
+  if (!obs) { ctx.fillStyle = sl; ctx.fillRect(0, sy - 40, B, 80); }
 
   requestAnimationFrame(zeichnen);
 }

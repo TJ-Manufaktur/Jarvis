@@ -110,6 +110,16 @@ Einstellungen → Dienste → „Kalender einrichten“, oben die Person wählen
 - **Nur lesen:** die „Geheime Adresse im iCal-Format“ aus den Google-Kalender-Einstellungen einfügen.
 - **Apple/iCloud:** Apple-ID und ein App-spezifisches Passwort von appleid.apple.com.
 
+## Stream (OBS und Twitch)
+
+Einstellungen → Stream.
+- **OBS-Overlay:** in OBS eine Browserquelle mit `http://127.0.0.1:8765/obs` (1920×1080) anlegen – das HUD ohne
+  Hintergrund. Jarvis' Stimme kommt über „Anwendungsaudioaufnahme“ → Fenster „Jarvis“ in den Stream.
+- **Twitch-Chat:** auf dev.twitch.tv/console eine Anwendung registrieren (Kategorie „Chat Bot“, Client-Typ „Öffentlich“,
+  Redirect-URL `http://localhost`), Client-ID eintragen, „Mit Twitch verbinden“ und den Code bestätigen. Zuschauer fragen
+  mit `!jarvis …`; wer darf, wie Jarvis antwortet (Sprechen, Chat, beides) und die Abklingzeiten sind einstellbar.
+  Für Zuschauer steuert Jarvis nichts und folgt keinen Anweisungen aus dem Chat.
+
 ## Persönlichkeit und Gedächtnis
 
 **Charakter** wählst du im Hauptfenster: Butler (klassischer Jarvis), Einsatzroboter im TARS-Stil (Deadpan-Humor),

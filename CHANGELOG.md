@@ -1,5 +1,12 @@
 # Änderungen
 
+## 1.12.0
+- Neu: Reiter „Stream“ in den Einstellungen
+- OBS-Overlay: das HUD ohne dunklen Hintergrund als Browserquelle (http://127.0.0.1:8765/obs), Jarvis' Stimme über „Anwendungsaudioaufnahme“
+- Twitch-Chat: Zuschauer fragen mit „!jarvis …“, Jarvis antwortet gesprochen, im Chat oder beides (einstellbar)
+- Einstellbar, wer fragen darf (alle, Abonnenten/VIPs/Mods, nur Mods, nur du), Befehl und Abklingzeiten; höchstens 3 Fragen warten
+- Für Zuschauer kann Jarvis nichts steuern und folgt keinen Anweisungen aus dem Chat; Anmeldung bei Twitch per Code, ohne Passwort
+
 ## 1.11.0
 - Spotify pro Person: Jedes Stimmprofil kann ein eigenes Spotify-Konto verbinden (Einstellungen → Spotify einrichten → „Spotify-Konto für“). Sagt deine Partnerin „Spiel meine Lieblingssongs“, kommen ihre Songs und Playlists – auch private
 - Gespielt wird über die Spotify-App am PC; ist sie mit dem Konto der sprechenden Person angemeldet, läuft alles über dieses Konto
