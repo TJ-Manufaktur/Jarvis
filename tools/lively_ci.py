@@ -45,16 +45,35 @@ threading.Thread(target=server.serve_forever, daemon=True).start()
 
 daten = Path(tempfile.mkdtemp())
 print("Lively installiert:", lively.installiert(), "| Installer-Version:", lively.installer_exe())
-ziel = lively.hud_aktivieren(WURZEL / "wallpaper", daten, alle_monitore=True, status=print)
-print("HUD-Paket:", ziel)
-time.sleep(25)
+try:
+    ziel = lively.hud_aktivieren(WURZEL / "wallpaper", daten, alle_monitore=True, status=print)
+    print("HUD-Paket:", ziel)
+finally:
+    print("\n".join(lively.PROTOKOLL))
+ende = time.time() + 40
+while time.time() < ende and not abrufe:
+    time.sleep(1)
+if not abrufe:
+    print("Noch keine Abrufe - setze das Wallpaper ein zweites Mal")
+    lively.befehl(daten, "setwp", "--file", str(ziel))
+    print(lively.PROTOKOLL[-1])
+    ende = time.time() + 30
+    while time.time() < ende and not abrufe:
+        time.sleep(1)
+time.sleep(3)
 print("Status-Abrufe vom Wallpaper:", len(abrufe))
+layout = Path(os.environ["LOCALAPPDATA"]) / "Lively Wallpaper" / "WallpaperLayout.json"
+if layout.exists():
+    print("WallpaperLayout.json:", layout.read_text(encoding="utf-8")[:600])
 
-from PIL import ImageGrab  # noqa: E402
+from PIL import ImageGrab, ImageStat  # noqa: E402
 
 bild = ImageGrab.grab(all_screens=True)
 bild.save(os.environ.get("BILD", "lively_hud.png"))
-print("Bildschirmfoto gespeichert:", bild.size)
+stat = ImageStat.Stat(bild.convert("RGB"))
+print("Bildschirmfoto:", bild.size, "Mittelwert RGB:", [round(x) for x in stat.mean])
+klein = bild.convert("RGB").resize((32, 18))
+print("Farben (verkleinert):", sorted(set(klein.getdata()))[:12])
 if not abrufe:
     sys.exit("Das Wallpaper hat den Jarvis-Status nicht abgefragt - HUD laeuft nicht in Lively.")
 print("LIVELY OK")

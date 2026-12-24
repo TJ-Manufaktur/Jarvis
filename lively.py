@@ -98,10 +98,25 @@ def starten(warten_s=25):
     ende = time.time() + warten_s
     while time.time() < ende:
         if laeuft():
-            time.sleep(4)            # Lively braucht nach dem Start einen Moment fuer seine Befehls-Schnittstelle
-            return True
+            break
         time.sleep(1)
-    raise LivelyFehler("Lively startet nicht. Bitte einmal von Hand oeffnen.")
+    else:
+        raise LivelyFehler("Lively startet nicht. Bitte einmal von Hand oeffnen.")
+    return befehlskanal_bereit(warten_s)
+
+
+def befehlskanal_bereit(warten_s=30):
+    """Wartet, bis Livelys Befehls-Schnittstelle (benannte Pipe Grpc_LIVELY:...) da ist."""
+    ende = time.time() + warten_s
+    while time.time() < ende:
+        try:
+            if any(n.startswith("Grpc_LIVELY:DESKTOPWALLPAPERSYSTEM") for n in os.listdir("\\\\.\\pipe\\")):
+                time.sleep(1.5)       # Pipe ist da, Dienst kurz fertig starten lassen
+                return True
+        except OSError:
+            pass
+        time.sleep(0.5)
+    raise LivelyFehler("Lively laeuft, reagiert aber nicht auf Befehle. Bitte Lively einmal beenden und neu starten.")
 
 
 def installieren(status=None):
@@ -198,11 +213,15 @@ def livelycu_holen(daten_ordner, status=None):
     return exe
 
 
+PROTOKOLL = []
+
+
 def befehl(daten_ordner, *argumente, timeout=40):
     exe = livelycu_pfad(daten_ordner)
     r = subprocess.run([str(exe), *map(str, argumente)], capture_output=True, text=True, encoding="utf-8",
                        errors="replace", timeout=timeout, creationflags=KEIN_FENSTER)
-    ausgabe = (r.stdout + r.stderr).strip()
+    ausgabe = ((r.stdout or "") + (r.stderr or "")).strip()
+    PROTOKOLL.append(f"livelycu {' '.join(map(str, argumente))} -> {r.returncode}: {ausgabe[:300]}")
     if "not running" in ausgabe.lower():
         raise LivelyFehler("Lively laeuft nicht.")
     return ausgabe
