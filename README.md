@@ -92,6 +92,20 @@ App anlegen, als Redirect-URI `http://127.0.0.1:8766/callback` eintragen, „Web
 eintragen, „Mit Spotify verbinden“. **Spotify Premium ist nötig** – Spotify erlaubt die Steuerung der Wiedergabe über
 die Schnittstelle nur mit Premium.
 
+## Kalender
+
+„Was steht morgen an?“, „Habe ich Freitag Zeit?“, „Trag Freitag um 15 Uhr Zahnarzt ein“, „Verschieb den Zahnarzt
+auf 16 Uhr“, „Lösch den Termin Friseur“. Ändern und Löschen fragt Jarvis vorher nach. Die Termine kommen auch ins
+Morgen-Briefing.
+
+Einstellungen → Dienste → „Kalender einrichten“, oben die Person wählen (jedes Stimmprofil hat eigene Kalender):
+- **Home Assistant:** „HA-Kalender laden“, die Kalender dieser Person anhaken, „Auswahl speichern“.
+- **Google (lesen und eintragen):** einmalig ein Google-Cloud-Projekt mit „Google Calendar API“, App auf „In Produktion“,
+  Client vom Typ „Desktop-App“ anlegen und dessen JSON mit „Zugangsdatei laden“ einlesen, dann „Mit Google anmelden“.
+  Ohne Prüfung durch Google erscheint die Warnung „App nicht überprüft“ und es gehen höchstens 100 Personen.
+- **Nur lesen:** die „Geheime Adresse im iCal-Format“ aus den Google-Kalender-Einstellungen einfügen.
+- **Apple/iCloud:** Apple-ID und ein App-spezifisches Passwort von appleid.apple.com.
+
 ## Persönlichkeit und Gedächtnis
 
 **Charakter** wählst du im Hauptfenster: Butler (klassischer Jarvis), Einsatzroboter im TARS-Stil (Deadpan-Humor),

@@ -1,5 +1,11 @@
 # Änderungen
 
+## 1.10.0
+- Neu: Kalender. „Was steht morgen an?“, „Trag Freitag um 15 Uhr Zahnarzt ein“, „Verschieb den Zahnarzt auf 16 Uhr“, „Lösch den Termin Friseur“
+- Quellen: Google Kalender (Anmeldung mit eigenem Google-Projekt, lesen und eintragen), Apple/iCloud (App-spezifisches Passwort, lesen und eintragen), Home Assistant (lesen und eintragen) und geheime iCal-Adressen (nur lesen)
+- Jedes Stimmprofil hat eigene Kalender: Jarvis nimmt immer die Kalender der Person, die gerade spricht; im Gast-Profil gibt es keinen Kalenderzugriff
+- Ändern und Löschen nur nach Bestätigung; Termine aus dem Kalender auch im Morgen-Briefing und im Tagesabschluss
+- Zugänge liegen nur lokal, das Apple-Passwort zusätzlich mit Windows verschlüsselt; nichts davon geht an die KI
 ## 1.9.5
 - Verständlichere Meldung, wenn das ChatGPT-Kontingent aufgebraucht ist (mit Hinweis, wo man den Zeitpunkt zum Zurücksetzen sieht)
 

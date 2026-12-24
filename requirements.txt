@@ -8,3 +8,6 @@ SpeechRecognition>=3.10
 pyttsx3>=2.90
 edge-tts>=6.1
 numpy
+icalendar>=6.0
+recurring-ical-events>=3.0
+tzdata

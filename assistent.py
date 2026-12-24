@@ -28,7 +28,7 @@ import customtkinter as ctk
 from tkinter import filedialog, messagebox
 
 APP_NAME = "Jarvis"
-APP_VERSION = "1.9.5"
+APP_VERSION = "1.10.0"
 
 
 def ressource(name):
@@ -356,7 +356,8 @@ def ha_geschuetzt(domain, service, entity_id):
 # Chatverlauf oder Antworten landen.
 
 SPOTIFY_DATEI = "spotify_config.json"
-GEHEIME_DATEIEN = {SPOTIFY_DATEI, "spotify_token.json", "chatgpt_token.json", "zugangscode.txt"}
+GEHEIME_DATEIEN = {SPOTIFY_DATEI, "spotify_token.json", "chatgpt_token.json", "zugangscode.txt",
+                   "kalender_zugang.json", "kalender_google_token.json", "google_client.json"}
 
 
 def spotify_pfad():
@@ -443,6 +444,39 @@ def spotify_verbunden():
         return bool(c and c.verbunden)
     except Exception:
         return False
+
+
+# ---------------------------------------------------------------- Kalender (pro Stimmprofil getrennt)
+_KALENDER = {}
+
+
+def kalender_ordner(pid):
+    return daten_ordner() / "kalender" / re.sub(r"[^\w-]", "_", str(pid))
+
+
+def kalender_obj(pid=None):
+    """Kalender eines Profils (Standard: das gerade aktive). Im Gast-Profil gibt es keinen (None)."""
+    import kalender
+    import stimmprofile
+
+    pid = pid or profile().aktiv
+    if pid == stimmprofile.GAST:
+        return None
+    if pid not in _KALENDER:
+        def ha():
+            cfg = load_config()
+            return cfg.get("ha_url", ""), cfg.get("ha_token", "")
+
+        _KALENDER[pid] = kalender.Kalender(kalender_ordner(pid), daten_ordner() / kalender.CLIENT_DATEI, ha=ha)
+    return _KALENDER[pid]
+
+
+def kalender_profil_loeschen(pid):
+    """Beim Loeschen eines Profils auch dessen Kalender-Zugaenge entfernen."""
+    import shutil
+
+    _KALENDER.pop(pid, None)
+    shutil.rmtree(kalender_ordner(pid), ignore_errors=True)
 
 
 # Musik leiser drehen, waehrend Jarvis zuhoert oder spricht (wie bei Alexa). Braucht pycaw (optional).
@@ -1091,7 +1125,7 @@ TOOLS = [
             "required": ["aktion"]}}},
     {"type": "function", "function": {
         "name": "briefing",
-        "description": "Sammelt Datum, Wetter, heutige Erinnerungen, offene Aufgaben und Schlagzeilen fuer ein Morgen-Briefing "
+        "description": "Sammelt Datum, Wetter, Kalender, heutige Erinnerungen, offene Aufgaben und Schlagzeilen fuer ein Morgen-Briefing "
                        "('Guten Morgen', 'Was steht heute an?') oder einen Tagesabschluss ('Gute Nacht', 'Was steht morgen an?').",
         "parameters": {"type": "object", "properties": {"art": {"type": "string", "enum": ["morgen", "abend"]}}}}},
     {"type": "function", "function": {
@@ -1121,6 +1155,38 @@ TOOLS = [
                                                   "status", "zufall_an", "zufall_aus", "wiederholen_an", "wiederholen_aus"]},
             "wert": {"type": "integer", "minimum": 0, "maximum": 100}},
             "required": ["aktion"]}}},
+    {"type": "function", "function": {
+        "name": "kalender_termine",
+        "description": "Liest Termine aus den Kalendern des Nutzers, der gerade spricht (Google, Apple/iCloud, Home Assistant, "
+                       "iCal). Fuer 'Was steht morgen an?', 'Habe ich Freitag Zeit?', 'Wann ist der Zahnarzt?'. "
+                       "Die Ergebnisse sind nummeriert; die Nummer braucht man zum Aendern oder Loeschen.",
+        "parameters": {"type": "object", "properties": {
+            "von": {"type": "string", "description": "Erster Tag als JJJJ-MM-TT, weglassen = heute"},
+            "tage": {"type": "integer", "minimum": 1, "maximum": 366, "description": "Anzahl Tage ab 'von', Standard 1"},
+            "suche": {"type": "string", "description": "Nur Termine, deren Titel oder Ort dies enthaelt"}}}}},
+    {"type": "function", "function": {
+        "name": "kalender_eintragen",
+        "description": "Traegt einen neuen Termin ein ('Trag Freitag 15 Uhr Zahnarzt ein'). Zeiten als JJJJ-MM-TTTHH:MM in "
+                       "Ortszeit, ganztaegig nur JJJJ-MM-TT. Ohne Ende dauert er 60 Minuten. Danach kurz bestaetigen, was "
+                       "eingetragen wurde.",
+        "parameters": {"type": "object", "properties": {
+            "titel": {"type": "string"}, "start": {"type": "string"}, "ende": {"type": "string"},
+            "dauer_minuten": {"type": "integer", "minimum": 5}, "ganztags": {"type": "boolean"},
+            "ort": {"type": "string"},
+            "kalender": {"type": "string", "description": "Name des Kalenders, nur wenn der Nutzer einen nennt"}},
+            "required": ["titel", "start"]}}},
+    {"type": "function", "function": {
+        "name": "kalender_aendern",
+        "description": "Verschiebt oder aendert einen Termin (Titel, Beginn, Ende, Ort). Termin per nummer aus der letzten "
+                       "Abfrage oder per suche (Titel). Der Nutzer muss die Aenderung bestaetigen.",
+        "parameters": {"type": "object", "properties": {
+            "nummer": {"type": "string"}, "suche": {"type": "string"}, "titel": {"type": "string"},
+            "start": {"type": "string"}, "ende": {"type": "string"}, "ort": {"type": "string"}}}}},
+    {"type": "function", "function": {
+        "name": "kalender_loeschen",
+        "description": "Loescht einen Termin, per nummer aus der letzten Abfrage oder per suche (Titel). Der Nutzer muss das "
+                       "Loeschen bestaetigen.",
+        "parameters": {"type": "object", "properties": {"nummer": {"type": "string"}, "suche": {"type": "string"}}}}},
     {"type": "function", "function": {
         "name": "persoenlichkeit_einstellen",
         "description": "Aendert deinen Charakter bzw. deine Regler, wenn der Nutzer es sagt, z. B. 'Ehrlichkeit auf 90 Prozent', "
@@ -1316,6 +1382,8 @@ class Assistent:
         if name in ("erinnerung_stellen", "erinnerungen_verwalten", "wetter", "nachrichten", "liste", "pc_steuern",
                     "systemstatus", "zwischenablage", "briefing", "dolmetscher"):
             return self.alltag_werkzeug(name, args, cfg)
+        if name.startswith("kalender_"):
+            return self.kalender_werkzeug(name, args)
         if name in ("spotify_abspielen", "spotify_steuern"):
             return self.ui.spotify_ausfuehren(
                 "spielen" if name == "spotify_abspielen" else args.get("aktion", ""),
@@ -1434,6 +1502,40 @@ class Assistent:
             return str(e) + " Hoere sofort auf und sage dem Nutzer, dass du abgebrochen hast."
         except Exception as e:
             return f"Das hat nicht geklappt: {e}"
+        return f"Unbekanntes Werkzeug: {name}"
+
+    def kalender_werkzeug(self, name, args):
+        import kalender
+
+        k = kalender_obj()
+        if k is None:
+            return "Im Gast-Profil habe ich keinen Zugriff auf Kalender, ich habe dich nicht als bekannte Stimme erkannt."
+        try:
+            if name == "kalender_termine":
+                von = kalender.zeit_lesen(args["von"]) if args.get("von") else None
+                if isinstance(von, dt.datetime):
+                    von = von.date()
+                return k.termine_text(von, args.get("tage") or 1, args.get("suche") or "")
+            if not k.eingerichtet:
+                return k.termine_text()
+            if name == "kalender_eintragen":
+                return k.eintragen(args.get("titel", ""), args.get("start", ""), args.get("ende"), args.get("dauer_minuten"),
+                                   bool(args.get("ganztags")), args.get("ort") or "", args.get("kalender") or "")
+            t = k.termin_finden(args.get("nummer"), args.get("suche") or "")
+            if name == "kalender_loeschen":
+                if not self.ui.bestaetigen(f"Diesen Termin loeschen?\n\n{kalender.termin_text(t)}"):
+                    return "Der Nutzer hat abgelehnt."
+                return k.loeschen(t)
+            if name == "kalender_aendern":
+                neu = ", ".join(f"{n}: {args[f]}" for f, n in (("titel", "Titel"), ("start", "Beginn"), ("ende", "Ende"),
+                                                                 ("ort", "Ort")) if args.get(f))
+                if not neu:
+                    return "Was soll an dem Termin geaendert werden?"
+                if not self.ui.bestaetigen(f"Diesen Termin aendern?\n\n{kalender.termin_text(t)}\n\nNeu: {neu}"):
+                    return "Der Nutzer hat abgelehnt."
+                return k.aendern(t, args.get("titel"), args.get("start"), args.get("ende"), args.get("ort"))
+        except kalender.KalenderFehler as e:
+            return str(e)
         return f"Unbekanntes Werkzeug: {name}"
 
     def alltag_werkzeug(self, name, args, cfg):
@@ -3254,6 +3356,13 @@ class App(ctk.CTk):
         teile.append("Erinnerungen/Wecker heute: " + ("; ".join(re.sub(r"^\[\w+\] ", "", z) for z in heute) or "keine"))
         if art == "abend":
             teile.append("Morgen: " + ("; ".join(re.sub(r"^\[\w+\] ", "", z) for z in morgen) or "nichts eingetragen"))
+        k = kalender_obj()
+        if k is not None and k.eingerichtet:
+            try:
+                tag = jetzt.date() + dt.timedelta(days=1 if art == "abend" else 0)
+                teile.append(("Kalender morgen: " if art == "abend" else "Kalender heute: ") + k.termine_text(tag, 1))
+            except Exception as e:
+                teile.append(f"Kalender nicht verfuegbar: {e}")
         todo = self.listen.offene("todo", profile().aktiv)
         teile.append("Offene Aufgaben: " + ("; ".join(todo[:5]) if todo else "keine"))
         try:
@@ -3773,12 +3882,13 @@ class StimmprofileFenster(ctk.CTkToplevel):
 
     def loeschen(self, pid):
         name = profile().name(pid)
-        if not messagebox.askyesno(APP_NAME, f"Profil {name} mit Stimmabdruck, Gedaechtnis und Einstellungen loeschen?\n"
+        if not messagebox.askyesno(APP_NAME, f"Profil {name} mit Stimmabdruck, Gedaechtnis, Kalender-Zugaengen und Einstellungen loeschen?\n"
                                              "Das laesst sich nicht rueckgaengig machen.", parent=self):
             return
         if profile().aktiv == pid:
             self.app.profil_wechseln("haupt", "auswahl")
         profile().loeschen(pid)
+        kalender_profil_loeschen(pid)
         for pfad in (daten_ordner() / f"gedaechtnis_{pid}.json", letztes_gespraech_pfad(pid)):
             try:
                 pfad.unlink()
@@ -4409,6 +4519,13 @@ class EinstellungsFenster(ctk.CTkToplevel):
         ctk.CTkButton(rahmen, text="Spotify einrichten und verbinden", command=lambda: SpotifyFenster(self)
                       ).pack(anchor="w", padx=8, pady=(14, 4))
 
+        ctk.CTkLabel(rahmen, text="Kalender", font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=8, pady=(16, 0))
+        ctk.CTkLabel(rahmen, text="Google Kalender, Apple/iCloud, Home Assistant oder eine iCal-Adresse - fuer jedes "
+                                  "Stimmprofil eigene Kalender.", text_color="gray", anchor="w", justify="left",
+                     wraplength=480).pack(fill="x", padx=8)
+        ctk.CTkButton(rahmen, text="Kalender einrichten", command=lambda: KalenderFenster(self)
+                      ).pack(anchor="w", padx=8, pady=(8, 4))
+
         # Knoepfe direkt im passenden Reiter
         nebenknopf = dict(fg_color="#0b3a4a", hover_color="#145b73")
         ctk.CTkButton(seiten["Sprache"], text="Stimme testen", command=self.stimme_testen, **nebenknopf
@@ -4840,6 +4957,272 @@ class SpotifyFenster(ctk.CTkToplevel):
         master.grab_set()
 
 
+class KalenderFenster(ctk.CTkToplevel):
+    """Kalender pro Stimmprofil einrichten: Home Assistant, Google, iCal-Adresse, Apple/iCloud."""
+
+    def __init__(self, master):
+        import stimmprofile
+
+        super().__init__(master)
+        self.app = master.master
+        self.title("Kalender einrichten")
+        self.geometry("680x780")
+        self.transient(master)
+        self.grab_set()
+        self.protocol("WM_DELETE_WINDOW", self.schliessen)
+        oben = ctk.CTkFrame(self, fg_color="transparent")
+        oben.pack(fill="x", padx=16, pady=(12, 0))
+        ctk.CTkLabel(oben, text="Kalender fuer:", font=("Segoe UI", 14, "bold")).pack(side="left")
+        self.profile = [(p["id"], p["name"]) for p in profile().liste()]
+        aktiv = profile().aktiv if profile().aktiv != stimmprofile.GAST else stimmprofile.HAUPT
+        self.pid = aktiv
+        self.profil_wahl = ctk.CTkOptionMenu(oben, values=[n for _, n in self.profile], command=self.profil_gewaehlt)
+        self.profil_wahl.set(profile().name(aktiv))
+        self.profil_wahl.pack(side="left", padx=8)
+        self.zustand = ctk.CTkLabel(self, text="", anchor="w", justify="left", wraplength=620)
+        self.zustand.pack(fill="x", padx=16, pady=(6, 0))
+        rahmen = ctk.CTkScrollableFrame(self)
+        rahmen.pack(fill="both", expand=True, padx=8, pady=8)
+        nebenknopf = dict(fg_color="#0b3a4a", hover_color="#145b73")
+        rot = dict(fg_color="#5a1f1f", hover_color="#7a2a2a")
+
+        def titel(text, hinweis):
+            ctk.CTkLabel(rahmen, text=text, font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=8, pady=(14, 0))
+            ctk.CTkLabel(rahmen, text=hinweis, text_color="gray", anchor="w", justify="left", wraplength=600
+                         ).pack(fill="x", padx=8)
+
+        def zeile():
+            z = ctk.CTkFrame(rahmen, fg_color="transparent")
+            z.pack(fill="x", padx=8, pady=(6, 0))
+            return z
+
+        titel("Home Assistant", "Kalender aus Home Assistant (z. B. eure synchronisierten Kalender). Waehle nur die "
+                                "Kalender, die zu dieser Person gehoeren. Adresse und Token kommen aus Einstellungen > Dienste.")
+        z = zeile()
+        ctk.CTkButton(z, text="HA-Kalender laden", command=self.ha_laden).pack(side="left")
+        ctk.CTkButton(z, text="Auswahl speichern", command=self.ha_speichern, **nebenknopf).pack(side="left", padx=8)
+        self.ha_rahmen = ctk.CTkFrame(rahmen, fg_color="transparent")
+        self.ha_rahmen.pack(fill="x", padx=16)
+        self.ha_boxen = {}
+
+        titel("Google Kalender (lesen und eintragen)",
+              "Einmalig: 1. In der Google Cloud Console ein Projekt anlegen und die 'Google Calendar API' aktivieren. "
+              "2. Google Auth Platform: Zielgruppe 'Extern', App veroeffentlichen ('In Produktion'). "
+              "3. Clients > Client erstellen > Typ 'Desktop-App' > JSON herunterladen. "
+              "4. Hier 'Zugangsdatei laden' (gilt fuer alle Profile), dann 'Mit Google anmelden'. Den Hinweis "
+              "'Google hat diese App nicht ueberprueft' mit 'Erweitert' > 'Weiter zu ...' bestaetigen.")
+        z = zeile()
+        ctk.CTkButton(z, text="Google Cloud Console", width=160, **nebenknopf,
+                      command=lambda: __import__("webbrowser").open("https://console.cloud.google.com/")).pack(side="left")
+        ctk.CTkButton(z, text="Zugangsdatei laden ...", width=160, command=self.google_datei, **nebenknopf
+                      ).pack(side="left", padx=8)
+        z = zeile()
+        ctk.CTkButton(z, text="Mit Google anmelden", command=self.google_anmelden).pack(side="left")
+        ctk.CTkButton(z, text="Abmelden", width=90, command=self.google_abmelden, **rot).pack(side="left", padx=8)
+
+        titel("Nur lesen: geheime iCal-Adresse",
+              "Ohne Google-Projekt: Google Kalender im Browser > Einstellungen > deinen Kalender anklicken > "
+              "'Geheime Adresse im iCal-Format' kopieren. Funktioniert auch mit Outlook und anderen Kalendern.")
+        z = zeile()
+        self.ical_feld = ctk.CTkEntry(z, show="*", placeholder_text="https://calendar.google.com/calendar/ical/.../basic.ics")
+        self.ical_feld.pack(side="left", fill="x", expand=True)
+        ctk.CTkButton(z, text="Hinzufuegen", width=110, command=self.ical_hinzu).pack(side="left", padx=(6, 0))
+        ctk.CTkButton(z, text="Alle entfernen", width=110, command=self.ical_weg, **rot).pack(side="left", padx=(6, 0))
+
+        titel("Apple / iCloud (lesen und eintragen)",
+              "Auf appleid.apple.com > Anmeldung und Sicherheit > App-spezifische Passwoerter ein Passwort fuer Jarvis "
+              "erstellen. Nicht dein normales Apple-Passwort eingeben!")
+        z = zeile()
+        self.apple_id = ctk.CTkEntry(z, placeholder_text="Apple-ID (E-Mail)")
+        self.apple_id.pack(side="left", fill="x", expand=True)
+        self.apple_pw = ctk.CTkEntry(z, show="*", placeholder_text="App-spezifisches Passwort", width=220)
+        self.apple_pw.pack(side="left", padx=(6, 0))
+        z = zeile()
+        ctk.CTkButton(z, text="Mit Apple verbinden", command=self.apple_verbinden).pack(side="left")
+        ctk.CTkButton(z, text="Trennen", width=90, command=self.apple_trennen, **rot).pack(side="left", padx=8)
+        ctk.CTkButton(z, text="appleid.apple.com", width=150, **nebenknopf,
+                      command=lambda: __import__("webbrowser").open("https://account.apple.com/")).pack(side="left")
+
+        titel("Neue Termine eintragen in", "Wenn du beim Eintragen keinen Kalender nennst, nimmt Jarvis diesen.")
+        z = zeile()
+        self.standard_wahl = ctk.CTkOptionMenu(z, values=["(automatisch)"], command=self.standard_gewaehlt, width=260)
+        self.standard_wahl.pack(side="left")
+        ctk.CTkButton(z, text="Kalender laden", width=120, command=self.standard_laden, **nebenknopf).pack(side="left", padx=8)
+        ctk.CTkButton(rahmen, text="Termine der naechsten 7 Tage anzeigen", command=self.testen
+                      ).pack(anchor="w", padx=8, pady=(18, 4))
+        ctk.CTkLabel(rahmen, text="Danach z. B.: 'Was steht morgen an?', 'Trag Freitag um 15 Uhr Zahnarzt ein', "
+                                  "'Verschieb den Zahnarzt auf 16 Uhr', 'Loesch den Termin Friseur'.",
+                     text_color="gray", anchor="w", justify="left", wraplength=600).pack(fill="x", padx=8, pady=(6, 0))
+        ctk.CTkButton(self, text="Schliessen", command=self.schliessen).pack(anchor="e", padx=16, pady=10)
+        self.profil_gewaehlt(profile().name(aktiv))
+
+    # --- Hilfen
+    @property
+    def k(self):
+        return kalender_obj(self.pid)
+
+    def zeigen(self, text=None, farbe=None):
+        if not self.winfo_exists():
+            return
+        if text is None:
+            text = self.k.zustand()
+        self.zustand.configure(text=text, text_color=farbe or ("#3fbf7f" if self.k.eingerichtet else "gray"))
+
+    def im_hintergrund(self, arbeit, fertig=None):
+        def laufen():
+            try:
+                ergebnis, fehler = arbeit(), None
+            except Exception as e:
+                ergebnis, fehler = None, e
+
+            def zurueck():
+                if not self.winfo_exists():
+                    return
+                if fehler is not None:
+                    self.zeigen(str(fehler) if fehler.__class__.__name__ == "KalenderFehler" else
+                                f"Das hat nicht geklappt: {fehler}", "#e06060")
+                elif fertig:
+                    fertig(ergebnis)
+            self.app.im_ui(zurueck)
+
+        self.zeigen("Bitte warten ...", "gray")
+        threading.Thread(target=laufen, daemon=True).start()
+
+    def _schuetzen(self):
+        for datei in (self.k.zugang_pfad, self.k.token_pfad):
+            if datei.exists():
+                nur_fuer_mich(datei)
+
+    def profil_gewaehlt(self, name):
+        self.pid = next((pid for pid, n in self.profile if n == name), self.pid)
+        for w in self.ha_rahmen.winfo_children():
+            w.destroy()
+        self.ha_boxen = {}
+        for e in self.k.ha_auswahl():
+            self._ha_box(e, e, True)
+        a = self.k._zugang()["apple"]
+        if self.apple_id.get():
+            self.apple_id.delete(0, "end")
+        if a.get("benutzer"):
+            self.apple_id.insert(0, a["benutzer"])
+        self.standard_wahl.configure(values=["(automatisch)"])
+        self.standard_wahl.set(self.k.standard_lesen() or "(automatisch)")
+        self.zeigen()
+
+    # --- Home Assistant
+    def _ha_box(self, entity, name, an):
+        var = ctk.BooleanVar(value=an)
+        ctk.CTkCheckBox(self.ha_rahmen, text=f"{name}  ({entity})" if name != entity else entity, variable=var
+                        ).pack(anchor="w", pady=2)
+        self.ha_boxen[entity] = var
+
+    def ha_laden(self):
+        def fertig(alle):
+            gewaehlt = set(self.k.ha_auswahl())
+            for w in self.ha_rahmen.winfo_children():
+                w.destroy()
+            self.ha_boxen = {}
+            for entity, name in alle:
+                self._ha_box(entity, name, entity in gewaehlt)
+            self.zeigen(f"{len(alle)} Kalender in Home Assistant gefunden. Haken setzen und 'Auswahl speichern'."
+                        if alle else "In Home Assistant gibt es keine Kalender.", "gray")
+        self.im_hintergrund(self.k.ha_alle, fertig)
+
+    def ha_speichern(self):
+        self.k.ha_auswahl_setzen([e for e, v in self.ha_boxen.items() if v.get()])
+        self._schuetzen()
+        self.zeigen()
+
+    # --- Google
+    def google_datei(self):
+        import kalender
+        from tkinter import filedialog
+
+        pfad = filedialog.askopenfilename(parent=self, title="Google-Zugangsdatei (client_secret_....json)",
+                                          filetypes=[("JSON", "*.json"), ("Alle Dateien", "*.*")])
+        if not pfad:
+            return
+        try:
+            inhalt = Path(pfad).read_text(encoding="utf-8")
+            kalender.google_client_lesen(inhalt)
+        except (OSError, kalender.KalenderFehler) as e:
+            self.zeigen(str(e), "#e06060")
+            return
+        ziel = daten_ordner() / kalender.CLIENT_DATEI
+        ziel.write_text(inhalt, encoding="utf-8")
+        nur_fuer_mich(ziel)
+        self.zeigen("Zugangsdatei geladen. Jetzt 'Mit Google anmelden'.", "#3fbf7f")
+
+    def google_anmelden(self):
+        import webbrowser
+
+        if not self.k.google_client():
+            self.zeigen("Bitte zuerst die Google-Zugangsdatei laden.", "#e0a040")
+            return
+
+        def fertig(_):
+            self._schuetzen()
+            self.zeigen("Google Kalender verbunden. " + self.k.zustand(), "#3fbf7f")
+        self.im_hintergrund(lambda: self.k.google_verbinden(webbrowser.open), fertig)
+        self.zeigen("Browser geoeffnet - bitte bei Google anmelden und zustimmen ... (wartet bis zu 3 Minuten)", "gray")
+
+    def google_abmelden(self):
+        self.im_hintergrund(self.k.google_trennen, lambda _: self.zeigen())
+
+    # --- iCal
+    def ical_hinzu(self):
+        url = self.ical_feld.get().strip()
+        if not url:
+            self.zeigen("Bitte zuerst die iCal-Adresse einfuegen.", "#e0a040")
+            return
+
+        def fertig(name):
+            self.ical_feld.delete(0, "end")
+            self._schuetzen()
+            self.zeigen(f"Kalender '{name}' hinzugefuegt.\n" + self.k.zustand(), "#3fbf7f")
+        self.im_hintergrund(lambda: self.k.ical_hinzufuegen(url), fertig)
+
+    def ical_weg(self):
+        self.k.ical_entfernen()
+        self.zeigen()
+
+    # --- Apple
+    def apple_verbinden(self):
+        benutzer, passwort = self.apple_id.get(), self.apple_pw.get()
+
+        def fertig(namen):
+            self.apple_pw.delete(0, "end")
+            self._schuetzen()
+            self.zeigen("Apple verbunden. Kalender: " + (", ".join(namen) or "keine"), "#3fbf7f")
+        self.im_hintergrund(lambda: self.k.apple_verbinden(benutzer, passwort), fertig)
+
+    def apple_trennen(self):
+        self.k.apple_trennen()
+        self.apple_pw.delete(0, "end")
+        self.zeigen()
+
+    # --- Standard-Kalender und Test
+    def standard_laden(self):
+        def fertig(liste):
+            namen = ["(automatisch)"] + [z["name"] for z in liste]
+            self.standard_wahl.configure(values=namen)
+            self.zeigen(f"{len(liste)} Kalender zum Eintragen gefunden." if liste else
+                        "Kein Kalender zum Eintragen: Google anmelden, Apple verbinden oder einen HA-Kalender waehlen.",
+                        "gray")
+        self.im_hintergrund(self.k.schreibbare, fertig)
+
+    def standard_gewaehlt(self, name):
+        self.k.standard_setzen("" if name == "(automatisch)" else name)
+
+    def testen(self):
+        self.im_hintergrund(lambda: self.k.termine_text(None, 7), lambda text: self.zeigen(text, "#9fe6ff"))
+
+    def schliessen(self):
+        master = self.master
+        self.destroy()
+        master.grab_set()
+
+
 def fehler_protokollieren():
     """Fenster-Programme haben keine Konsole: Fehler in eine Datei schreiben."""
     log = daten_ordner() / "jarvis_fehler.log"
@@ -4878,7 +5261,7 @@ def selbsttest():
     import importlib
 
     for modul in ("customtkinter", "requests", "bs4", "PIL", "edge_tts", "speech_recognition", "numpy",
-                  "pypdf", "docx", "bedienen"):
+                  "pypdf", "docx", "bedienen", "icalendar", "recurring_ical_events", "kalender"):
         pruefe(f"Modul {modul}", lambda m=modul: importlib.import_module(m) and None)
     for modul in ("pyaudio", "openwakeword", "pvporcupine", "psutil", "pystray", "pyttsx3", "onnxruntime", "sherpa_onnx",
                   "uiautomation"):
@@ -5292,6 +5675,18 @@ def selbsttest():
                 "briefing", "dolmetscher"} <= namen
 
     pruefe("Timer, Wecker, Wetter, Nachrichten, Listen", alltag_pruefen)
+
+    def kalender_pruefen():
+        import kalender_test
+
+        assert kalender_test.pruefen()
+        werkzeuge = {t["function"]["name"]: t for t in TOOLS}
+        for name in ("kalender_termine", "kalender_eintragen", "kalender_aendern", "kalender_loeschen"):
+            assert werkzeuge[name]["function"]["parameters"]["properties"], name
+        assert {"kalender_zugang.json", "kalender_google_token.json", "google_client.json"} <= GEHEIME_DATEIEN
+        return "Google, Apple, Home Assistant und iCal (simuliert)"
+
+    pruefe("Kalender", kalender_pruefen)
 
     def profile_test():
         import numpy as np
