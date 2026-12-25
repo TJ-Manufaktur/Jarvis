@@ -28,7 +28,7 @@ import customtkinter as ctk
 from tkinter import filedialog, messagebox
 
 APP_NAME = "Jarvis"
-APP_VERSION = "1.12.1"
+APP_VERSION = "1.13.0"
 
 
 def ressource(name):
@@ -84,6 +84,7 @@ DEFAULT_CONFIG = {
     "stimmtempo": "+5%",         # minimal schneller wirkt im Gespraech natuerlicher als Vorlesetempo
     "aktivierungswort": True,
     "picovoice_key": "",         # leer = "Hey Jarvis" (openWakeWord), gesetzt = "Jarvis" (Porcupine)
+    "eigenes_wort": "",          # eingetipptes Aktivierungswort (z. B. "Hey Max"), leer = Standard
     "sprechpause": 1.4,          # Sekunden Stille, bis die Aufnahme endet
     "mikro_wort": 50,            # Empfindlichkeit Aktivierungswort: 0 = reagiert selten, 100 = reagiert sehr leicht
     "mikro_sprache": 50,         # Empfindlichkeit Spracherkennung: 0 = nur laute Sprache, 100 = auch leise Sprache
@@ -2037,6 +2038,37 @@ def sprache_erkennen(audio, sprache="de-DE"):
     return erkenner.recognize_google(sr.AudioData(audio, RATE, 2), language=sprache)
 
 
+def feste_aufnahme(sekunden, fortschritt=lambda rest: None, abbrechen=None):
+    """Nimmt genau so viele Sekunden auf (fuer die Feinabstimmung des Aktivierungsworts). Gibt int16-Bytes zurueck."""
+    import pyaudio
+
+    pa = pyaudio.PyAudio()
+    strom = pa.open(rate=RATE, channels=1, format=pyaudio.paInt16, input=True, frames_per_buffer=1024)
+    teile, gesamt = [], int(RATE * sekunden)
+    try:
+        while sum(len(t) for t in teile) // 2 < gesamt:
+            if abbrechen is not None and abbrechen.is_set():
+                return None
+            daten = verstaerken(strom.read(1024, exception_on_overflow=False))
+            teile.append(daten)
+            MIKROFON["pegel"] = _lautstaerke(daten)
+            fortschritt(max(0.0, sekunden - sum(len(t) for t in teile) / 2 / RATE))
+        return b"".join(teile)[:gesamt * 2]
+    finally:
+        strom.stop_stream()
+        strom.close()
+        pa.terminate()
+
+
+def wortsucher_laden(wort, status=lambda t: None):
+    """Eigenes Aktivierungswort: Modell suchen/laden und den Wortsucher bauen."""
+    import wortsuche
+
+    ordner = wortsuche.modell_sicherstellen([ressource("modelle"), daten_ordner() / "modelle"],
+                                            daten_ordner() / "modelle", status)
+    return wortsuche.Wortsucher(ordner, wort, MIKROFON["wort"])
+
+
 def mikrofon_aufnahme(pause_s=1.4, start_timeout_s=6.0, verwerfen_s=0.0):
     """Fuer den Knopf 'Sprechen' und das Weiter-Zuhoeren: eigenes Mikrofon oeffnen und aufnehmen."""
     import pyaudio
@@ -2358,7 +2390,7 @@ def signalton():
 
 
 class Aktivierungswort(threading.Thread):
-    """Hoert lokal auf 'Jarvis' (Porcupine) oder 'Hey Jarvis' (openWakeWord).
+    """Hoert lokal auf ein eigenes Wort (sherpa-onnx), 'Jarvis' (Porcupine) oder 'Hey Jarvis' (openWakeWord).
     Nach dem Wort nimmt er im SELBEN Mikrofon-Strom weiter auf, damit kein Wort verloren geht.
     Es geht dabei kein Ton ins Internet, nur die Aufnahme danach zur Spracherkennung."""
 
@@ -2374,6 +2406,13 @@ class Aktivierungswort(threading.Thread):
 
     def run(self):
         cfg = load_config()
+        if cfg.get("eigenes_wort", "").strip():
+            try:
+                self._schleife(*self._eigenes_wort(cfg["eigenes_wort"]))
+                return
+            except Exception as e:
+                traceback.print_exc()
+                self.status(f"Eigenes Aktivierungswort nicht verfuegbar ({e}) - ich hoere stattdessen auf das Standardwort.")
         try:
             if cfg.get("picovoice_key"):
                 self._schleife(*self._porcupine(cfg["picovoice_key"]))
@@ -2396,6 +2435,19 @@ class Aktivierungswort(threading.Thread):
             return porcupine.process(struct.unpack_from("h" * laenge, daten)) >= 0
 
         return laenge, erkannt, lambda: None
+
+    def _eigenes_wort(self, wort):
+        self.status("Lade das eigene Aktivierungswort ...")
+        ws = wortsucher_laden(wort, self.status)
+        self.bezeichnung = " ".join(w.capitalize() for w in ws.wort.split())
+
+        def erkannt(daten):
+            if ws.empfindlichkeit != MIKROFON["wort"]:       # Regler wurde verschoben
+                ws.empfindlichkeit = MIKROFON["wort"]
+                ws.zuruecksetzen(self.sprechend.is_set())
+            return ws.pruefen(daten, self.sprechend.is_set())
+
+        return 1280, erkannt, lambda: ws.zuruecksetzen(self.sprechend.is_set())
 
     def _openwakeword(self):
         import numpy as np
@@ -3122,6 +3174,17 @@ class App(ctk.CTk):
             self.lauscher = Aktivierungswort(self.aktivierungswort_erkannt, self.aufnahme_fertig, self.status)
             self.lauscher.start()
         self.lauscher.aktiv.set()
+
+    def lauscher_neu_starten(self):
+        """Nach einer Aenderung des Aktivierungsworts: alten Lauscher beenden und mit dem neuen Wort starten."""
+        alt = self.lauscher
+        if alt is None:
+            return
+        alt.beenden.set()
+        alt.aktiv.set()
+        self.lauscher = None
+        if self.lausch_var.get():
+            self.after(800, self.lauscher_starten)
 
     def lauscher_pausieren(self):
         if self.lauscher:
@@ -4478,14 +4541,41 @@ class EinstellungsFenster(ctk.CTkToplevel):
             ctk.CTkLabel(rahmen, text=f"{links}  <->  {rechts}", text_color="gray", anchor="w").pack(fill="x", padx=8)
             self.mikro_regler[schluessel] = r
 
-        mikro_regler("mikro_wort", "Empfindlichkeit 'Hey Jarvis'", "reagiert seltener (weniger Fehlausloeser)",
+        ctk.CTkLabel(rahmen, text="Eigenes Aktivierungswort", font=("Segoe UI", 15, "bold"), anchor="w"
+                     ).pack(fill="x", padx=8, pady=(16, 0))
+        ctk.CTkLabel(rahmen, text="Statt 'Hey Jarvis' ein eigenes Wort eintippen, z. B. 'Hey Max' oder 'Computer'. Ohne "
+                                  "Training, alles lokal. Englisch klingende Woerter mit zwei Silben klappen am besten. "
+                                  "Leer lassen = 'Hey Jarvis'.", text_color="gray", anchor="w", justify="left",
+                     wraplength=480).pack(fill="x", padx=8)
+        self.wort_feld = ctk.CTkEntry(rahmen, placeholder_text="Hey Jarvis")
+        if cfg.get("eigenes_wort"):
+            self.wort_feld.insert(0, cfg["eigenes_wort"])
+        self.wort_feld.pack(fill="x", padx=8, pady=(6, 0))
+        self.felder["eigenes_wort"] = self.wort_feld
+        self.wort_hinweis = ctk.CTkLabel(rahmen, text="", text_color="#e0a040", anchor="w", justify="left", wraplength=480)
+        self.wort_hinweis.pack(fill="x", padx=8)
+
+        def wort_geaendert(_=None):
+            import wortsuche
+            text = self.wort_feld.get().strip()
+            try:
+                meldung = wortsuche.hinweis(text) if text else ""
+            except wortsuche.WortFehler as e:
+                meldung = str(e)
+            self.wort_hinweis.configure(text=meldung)
+        self.wort_feld.bind("<KeyRelease>", wort_geaendert)
+        wort_geaendert()
+        ctk.CTkButton(rahmen, text="Wort testen und Empfindlichkeit einstellen", command=lambda: WortAbstimmung(self),
+                      fg_color="#0b3a4a", hover_color="#145b73").pack(anchor="w", padx=8, pady=(6, 10))
+
+        mikro_regler("mikro_wort", "Empfindlichkeit Aktivierungswort", "reagiert seltener (weniger Fehlausloeser)",
                      "reagiert leichter (auch leise/weit weg)", 0, 100, 50)
         mikro_regler("mikro_sprache", "Empfindlichkeit Spracherkennung", "nur deutliche Sprache (laute Umgebung)",
                      "auch leise Sprache (ruhige Umgebung)", 0, 100, 50)
         mikro_regler("mikro_verstaerkung", "Verstaerkung", "aus (100 %)", "4-fach fuer leise Mikrofone", 100, 400, 100)
         ctk.CTkButton(rahmen, text="Mikrofon testen (Pegel anzeigen)", command=lambda: MikrofonTest(self),
                       fg_color="#0b3a4a", hover_color="#145b73").pack(anchor="w", padx=8, pady=(10, 0))
-        ctk.CTkLabel(rahmen, text="Tipp: Reagiert er nicht auf 'Hey Jarvis', die erste Empfindlichkeit erhoehen. Springt er "
+        ctk.CTkLabel(rahmen, text="Tipp: Reagiert er nicht auf sein Aktivierungswort, die erste Empfindlichkeit erhoehen. Springt er "
                                   "ohne Grund an, verringern. Bricht er beim Sprechen ab, die Spracherkennung erhoehen oder "
                                   "die Sprechpause verlaengern.", text_color="gray", anchor="w", justify="left",
                      wraplength=480).pack(fill="x", padx=8, pady=(4, 0))
@@ -4546,7 +4636,7 @@ class EinstellungsFenster(ctk.CTkToplevel):
         rahmen = seiten["Sprache"]
         ctk.CTkLabel(rahmen, text="Aktivierungswort", font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=8, pady=(16, 0))
         feld("picovoice_key", "Picovoice-AccessKey (optional: dann reicht 'Jarvis' statt 'Hey Jarvis')", geheim=True)
-        ctk.CTkLabel(rahmen, text="Kostenloser Schluessel auf console.picovoice.ai. Aenderung wirkt nach Neustart.",
+        ctk.CTkLabel(rahmen, text="Kostenloser Schluessel auf console.picovoice.ai. Ein eigenes Aktivierungswort (oben) hat Vorrang.",
                      anchor="w", text_color="gray").pack(fill="x", padx=8)
 
         self.stream_bereich(seiten["Stream"], cfg, feld)
@@ -4937,6 +5027,8 @@ class EinstellungsFenster(ctk.CTkToplevel):
         config_speichern(cfg)
         mikrofon_einstellen(cfg)
         self.master.wallpaper_geaendert(alt, cfg)
+        if any(alt.get(k) != cfg.get(k) for k in ("eigenes_wort", "picovoice_key")):
+            self.master.lauscher_neu_starten()
         if any(alt.get(k) != cfg.get(k) for k in ("twitch_aktiv", "twitch_client_id")):
             self.master.stream_chat.neu_starten()
         self.destroy()
@@ -5187,6 +5279,111 @@ class SpotifyFenster(ctk.CTkToplevel):
         self.schliessen()
 
     def schliessen(self):
+        master = self.master
+        self.destroy()
+        master.grab_set()
+
+
+class WortAbstimmung(ctk.CTkToplevel):
+    """Feinabstimmung des eigenen Aktivierungsworts: dreimal sagen, dann normal reden - Jarvis stellt die
+    Empfindlichkeit passend ein (Regler im Einstellungsfenster, gespeichert mit 'Speichern')."""
+
+    def __init__(self, einstellungen):
+        import wortsuche
+
+        super().__init__(einstellungen)
+        self.einstellungen = einstellungen
+        self.app = einstellungen.master
+        self.title("Aktivierungswort testen")
+        self.geometry("560x420")
+        self.transient(einstellungen)
+        self.grab_set()
+        self.protocol("WM_DELETE_WINDOW", self.schliessen)
+        self.abbrechen = threading.Event()
+        self.lauscher_war_aktiv = bool(self.app.lauscher and self.app.lauscher.aktiv.is_set())
+        roh = einstellungen.wort_feld.get().strip()
+        try:
+            self.wort = " ".join(w.capitalize() for w in wortsuche.wort_normalisieren(roh).split()) if roh else ""
+            fehler = "" if roh else "Bitte zuerst ein eigenes Wort eintippen."
+        except wortsuche.WortFehler as e:
+            self.wort, fehler = "", str(e)
+        ctk.CTkLabel(self, text=f"Aktivierungswort: {self.wort or '-'}", font=("Segoe UI", 17, "bold")
+                     ).pack(anchor="w", padx=20, pady=(18, 4))
+        self.anleitung = ctk.CTkLabel(self, text="", anchor="w", justify="left", wraplength=510)
+        self.anleitung.pack(fill="x", padx=20)
+        self.anzeige = ctk.CTkLabel(self, text="", font=("Segoe UI", 28, "bold"), text_color="#9fe6ff")
+        self.anzeige.pack(pady=10)
+        self.ergebnis = ctk.CTkLabel(self, text=fehler, anchor="w", justify="left", wraplength=510,
+                                     text_color="#e06060" if fehler else "gray")
+        self.ergebnis.pack(fill="x", padx=20)
+        knoepfe = ctk.CTkFrame(self, fg_color="transparent")
+        knoepfe.pack(side="bottom", fill="x", padx=20, pady=16)
+        self.start_knopf = ctk.CTkButton(knoepfe, text="Start", command=self.starten,
+                                         state="normal" if self.wort else "disabled")
+        self.start_knopf.pack(side="left")
+        self.uebernehmen_knopf = ctk.CTkButton(knoepfe, text="Uebernehmen", state="disabled", command=self.uebernehmen)
+        self.uebernehmen_knopf.pack(side="left", padx=8)
+        ctk.CTkButton(knoepfe, text="Schliessen", fg_color="#0b3a4a", hover_color="#145b73", command=self.schliessen
+                      ).pack(side="right")
+        self.anleitung.configure(text="1. Wenn du 'Start' drueckst, sag das Wort dreimal, mit etwa zwei Sekunden Pause "
+                                      "dazwischen, so wie du es spaeter auch sagst (12 Sekunden).\n2. Danach 15 Sekunden "
+                                      "ganz normal reden oder Fernseher/Musik laufen lassen - ohne das Wort.")
+        self.empfehlung = None
+
+    def _zeigen(self, anzeige=None, ergebnis=None, farbe="gray"):
+        def setzen():
+            if not self.winfo_exists():
+                return
+            if anzeige is not None:
+                self.anzeige.configure(text=anzeige)
+            if ergebnis is not None:
+                self.ergebnis.configure(text=ergebnis, text_color=farbe)
+        self.app.im_ui(setzen)
+
+    def starten(self):
+        self.start_knopf.configure(state="disabled")
+        self.uebernehmen_knopf.configure(state="disabled")
+        self.app.lauscher_pausieren()
+        threading.Thread(target=self._ablauf, daemon=True).start()
+
+    def _ablauf(self):
+        try:
+            self._zeigen("...", "Lade das Wort-Modell ...")
+            ws = wortsucher_laden(self.wort, lambda t: self._zeigen(None, t))
+            self._zeigen(None, "Jetzt dreimal das Wort sagen.", "#9fe6ff")
+            wort_audio = feste_aufnahme(12, lambda rest: self._zeigen(f"'{self.wort}' sagen - {int(rest) + 1} s"),
+                                        self.abbrechen)
+            if wort_audio is None:
+                return
+            self._zeigen(None, "Jetzt normal reden (ohne das Wort) oder Fernseher/Musik laufen lassen.", "#9fe6ff")
+            stoerung = feste_aufnahme(15, lambda rest: self._zeigen(f"Normal reden - {int(rest) + 1} s"), self.abbrechen)
+            if stoerung is None:
+                return
+            self._zeigen("Auswerten ...", "")
+            wert, text = ws.abstimmen(wort_audio, 3, stoerung=stoerung)
+            self.empfehlung = wert
+            self._zeigen("Fertig" if wert is not None else "Nicht erkannt", text,
+                         "#3fbf7f" if wert is not None and "Achtung" not in text else "#e0a040")
+            if wert is not None:
+                self.app.im_ui(lambda: self.uebernehmen_knopf.configure(state="normal"))
+        except Exception as e:
+            self._zeigen("Fehler", f"Das hat nicht geklappt: {e}", "#e06060")
+        finally:
+            self.app.im_ui(lambda: self.winfo_exists() and self.start_knopf.configure(state="normal", text="Nochmal"))
+
+    def uebernehmen(self):
+        regler = self.einstellungen.mikro_regler.get("mikro_wort")
+        if regler is not None and self.empfehlung is not None:
+            regler.set(self.empfehlung)
+            regler._command(self.empfehlung)
+        self.ergebnis.configure(text=self.ergebnis.cget("text") + "\nUebernommen - im Einstellungsfenster noch "
+                                     "'Speichern' druecken.", text_color="#3fbf7f")
+        self.uebernehmen_knopf.configure(state="disabled")
+
+    def schliessen(self):
+        self.abbrechen.set()
+        if self.lauscher_war_aktiv:
+            self.app.lauscher_fortsetzen()
         master = self.master
         self.destroy()
         master.grab_set()
@@ -6084,6 +6281,20 @@ def selbsttest():
         return "Twitch-Chat und OBS-Overlay (simuliert)"
 
     pruefe("Stream (Twitch, OBS)", stream_pruefen)
+
+    def wort_pruefen():
+        import wortsuche
+        import wortsuche_test
+
+        try:
+            import sherpa_onnx  # noqa: F401
+        except ImportError:
+            return "uebersprungen (sherpa-onnx fehlt)"
+        ordner = wortsuche.modell_sicherstellen([ressource("modelle")], daten_ordner() / "modelle")
+        assert wortsuche_test.pruefen(ordner, ressource("testdaten"))
+        return "eigenes Wort erkannt, fremde Rede ignoriert, Feinabstimmung ok"
+
+    pruefe("Eigenes Aktivierungswort", wort_pruefen)
 
     def profile_test():
         import numpy as np

@@ -26,6 +26,9 @@ Persönlicher KI-Desktop-Assistent für Windows (nur privater Gebrauch). Sprache
   Senden über `helix/chat/messages` mit Präfix `[Jarvis]`). `StreamChat` in `assistent.py`: Befehl, Rechte, Abklingzeiten,
   KI-Antwort ohne Werkzeuge. OBS-Overlay: HUD-Server liefert `wallpaper/index.html` unter `/obs` (durchsichtig).
   `twitch_test.py` simuliert Twitch inkl. WebSocket.
+- `wortsuche.py` – eigenes Aktivierungswort ohne Training (sherpa-onnx Keyword Spotting, Modell `modelle/kws`, beim Bauen
+  geladen, SHA-256 gepinnt; Wörter per sentencepiece kodiert). `Wortsucher.abstimmen` für die Feinabstimmung (`WortAbstimmung`).
+  Einstellung `eigenes_wort` hat Vorrang vor Porcupine/openWakeWord. `wortsuche_test.py` mit Proben in `testdaten/`.
 - `chatgpt_abo.py` – KI-Anbieter „ChatGPT über das Plus/Pro-Abo“ über OpenAIs offizielles „Sign in with ChatGPT“ (Responses API, stream=true, store=false); `chatgpt_test.py` simuliert Anmeldung und API. Hintergrund-Nutzung nur mit Zustimmung (`chatgpt_hintergrund`).
 - `bedienen.py` – PC bedienen ohne Adminrechte: Fenster anordnen (Monitore, andocken), Maus/Tastatur per SendInput,
   Bedienelemente per UI Automation (`uiautomation`, optional), PowerShell-Befehle, Dateien (Loeschen in den Papierkorb).

@@ -8,13 +8,14 @@ venv\Scripts\python.exe -m pip install --upgrade pip
 venv\Scripts\python.exe -m pip install -r requirements.txt -r optional.txt pyinstaller
 venv\Scripts\python.exe -c "import openwakeword.utils as u; u.download_models(['hey_jarvis'])"
 venv\Scripts\python.exe -c "import stimmprofile as s; s.modell_sicherstellen([], 'modelle')"
+venv\Scripts\python.exe -c "import wortsuche as w; w.modell_sicherstellen([], 'modelle')"
 venv\Scripts\python.exe -m PyInstaller --noconfirm --clean --windowed --name Jarvis --icon icon.ico ^
-  --add-data "wallpaper;wallpaper" --add-data "icon.ico;." --add-data "modelle;modelle" ^
+  --add-data "wallpaper;wallpaper" --add-data "icon.ico;." --add-data "modelle;modelle" --add-data "testdaten;testdaten" ^
   --collect-data customtkinter --collect-all openwakeword --collect-all onnxruntime ^
   --collect-all pvporcupine --collect-all edge_tts --collect-all speech_recognition ^
   --hidden-import pyttsx3.drivers --hidden-import pyttsx3.drivers.sapi5 ^
   --hidden-import pystray._win32 --hidden-import psutil --hidden-import updater --hidden-import selbstausbau --hidden-import persoenlichkeit --hidden-import spotify --hidden-import spotify_test --collect-all pycaw --hidden-import comtypes.stream ^
-  --hidden-import alltag --hidden-import alltag_test --hidden-import stimmprofile --collect-all sherpa_onnx --hidden-import chatgpt_abo --hidden-import chatgpt_test --hidden-import bedienen --collect-all uiautomation --hidden-import skills --hidden-import lively --hidden-import kalender --hidden-import twitch --hidden-import twitch_test --hidden-import aiohttp.web --hidden-import kalender_test --collect-all icalendar --collect-all recurring_ical_events --collect-all x_wr_timezone --collect-data tzdata --hidden-import dateutil.rrule --hidden-import csv --hidden-import sqlite3 --hidden-import xml.etree.ElementTree --hidden-import calendar --hidden-import statistics --hidden-import uuid --hidden-import zipfile ^
+  --hidden-import alltag --hidden-import alltag_test --hidden-import stimmprofile --collect-all sherpa_onnx --hidden-import chatgpt_abo --hidden-import chatgpt_test --hidden-import bedienen --collect-all uiautomation --hidden-import skills --hidden-import lively --hidden-import kalender --hidden-import wortsuche --hidden-import wortsuche_test --collect-all sentencepiece --hidden-import twitch --hidden-import twitch_test --hidden-import aiohttp.web --hidden-import kalender_test --collect-all icalendar --collect-all recurring_ical_events --collect-all x_wr_timezone --collect-data tzdata --hidden-import dateutil.rrule --hidden-import csv --hidden-import sqlite3 --hidden-import xml.etree.ElementTree --hidden-import calendar --hidden-import statistics --hidden-import uuid --hidden-import zipfile ^
   assistent.py
 echo.
 echo Selbsttest:

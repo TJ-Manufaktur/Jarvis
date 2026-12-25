@@ -110,6 +110,12 @@ Einstellungen → Dienste → „Kalender einrichten“, oben die Person wählen
 - **Nur lesen:** die „Geheime Adresse im iCal-Format“ aus den Google-Kalender-Einstellungen einfügen.
 - **Apple/iCloud:** Apple-ID und ein App-spezifisches Passwort von appleid.apple.com.
 
+## Eigenes Aktivierungswort
+
+Einstellungen → Sprache → „Eigenes Aktivierungswort“: ein Wort eintippen (z. B. „Hey Max“), dann „Wort testen und
+Empfindlichkeit einstellen“ – das Wort dreimal sagen und kurz normal reden, Jarvis stellt die Empfindlichkeit selbst ein.
+Ohne Training und komplett lokal (sherpa-onnx, englisches Modell: englisch klingende, zweisilbige Wörter klappen am besten).
+
 ## Stream (OBS und Twitch)
 
 Einstellungen → Stream.

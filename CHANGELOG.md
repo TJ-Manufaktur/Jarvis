@@ -1,5 +1,11 @@
 # Änderungen
 
+## 1.13.0
+- Neu: eigenes Aktivierungswort ohne Training (Einstellungen → Sprache): einfach eintippen, z. B. „Hey Max“ oder „Computer“. Läuft komplett lokal
+- „Wort testen und Empfindlichkeit einstellen“: das Wort dreimal sagen, dann kurz normal reden – Jarvis stellt die Empfindlichkeit selbst ein und warnt vor Fehlauslösern
+- Hinweise beim Eintippen (zu kurz, deutsche Laute), das Wort gilt sofort nach dem Speichern
+- „Hey Jarvis“ bleibt der Standard, wenn das Feld leer ist
+
 ## 1.12.1
 - OBS findet Jarvis jetzt bei „Anwendungsaudioaufnahme“: neue Einstellung „Jarvis für OBS in der Taskleiste lassen“ (Reiter Stream). Jarvis wird dann beim Schließen nur minimiert statt ganz ausgeblendet
 - Anleitung im Reiter Stream ergänzt (Fensterpriorisierung „Fenster derselben ausführbaren Datei finden“)
