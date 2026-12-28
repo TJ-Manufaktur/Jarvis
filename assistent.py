@@ -122,6 +122,12 @@ DEFAULT_CONFIG = {
     "unterbrechen": True,
     "nachfrage_zuhoeren": True,  # endet die Antwort mit einer Frage, direkt weiter zuhoeren (ohne "Hey Jarvis")
     "gespraechsmodus": False,    # nach JEDER gesprochenen Antwort kurz weiter zuhoeren
+    "folgefragen": True,         # nach jeder Antwort ein paar Sekunden auf eine Folgefrage warten ("und morgen?")
+    "folge_sekunden": 5,
+    "stt_stufe": "google",       # Spracherkennung: google | klein (lokal, schnell) | genau (lokal, besser im Deutschen)
+    "handy_benachrichtigung": "",  # Home-Assistant-Dienst fuers Handy, z. B. mobile_app_pixel_7 (pro Profil)
+    "einrichtung_fertig": False,   # Ersteinrichtung beim ersten Start
+    "update_pause_bis": "",      # nach "zurueck zu frueherer Version": automatische Updates erst ueber dieser Version
     "zuhoer_sekunden": 7,        # so lange wartet er nach seiner Antwort, ob du etwas sagst
     "zuhoer_ton": False,         # leiser Ton, wenn er weiter zuhoert
     "skills_aus": [],
@@ -1432,6 +1438,20 @@ TOOLS = [
             "minuten": {"type": "number", "description": "wie lange (leer = bis zum Ausschalten)"}},
             "required": ["aktion"]}}},
     {"type": "function", "function": {
+        "name": "ablageort",
+        "description": "Merkt sich, wo Dinge liegen ('Der Ersatzschluessel liegt in der Schublade'), und sagt es spaeter "
+                       "('Wo ist der Ersatzschluessel?'). Pro Profil, nur lokal.",
+        "parameters": {"type": "object", "properties": {
+            "aktion": {"type": "string", "enum": ["merken", "suchen", "vergessen", "liste"]},
+            "ding": {"type": "string"}, "ort": {"type": "string"}}, "required": ["aktion"]}}},
+    {"type": "function", "function": {
+        "name": "liste_teilen",
+        "description": "Schickt eine Liste (Einkaufsliste, To-do, Notizen) aufs Handy (Home-Assistant-App) oder zeigt sie als "
+                       "QR-Code zum Abscannen.",
+        "parameters": {"type": "object", "properties": {
+            "liste": {"type": "string", "description": "einkauf, todo oder notizen"},
+            "wie": {"type": "string", "enum": ["handy", "qr"]}}, "required": ["liste"]}}},
+    {"type": "function", "function": {
         "name": "routinen",
         "description": "Routinen des aktuellen Profils: ein Satz (Ausloeser) startet mehrere Befehle nacheinander, z. B. "
                        "'Gute Nacht' -> Licht aus; Wecker pruefen. Anzeigen, anlegen (ersetzt gleichnamige) oder loeschen. "
@@ -1604,7 +1624,8 @@ class BoxOberflaeche:
 # Was eine Jarvis-Box (oder ein anderes Geraet im Heimnetz) nutzen darf: nichts, was den PC steuert.
 BOX_WERKZEUGE = {"wetter", "nachrichten", "liste", "erinnerung_stellen", "erinnerungen_verwalten", "briefing",
                  "kalender_termine", "ha_status", "ha_aktion", "radio_und_klaenge", "routinen", "merken", "humor_einstellen",
-                 "websuche", "webseite_abrufen", "kochmodus", "pakete", "durchsage", "nicht_stoeren"}
+                 "websuche", "webseite_abrufen", "kochmodus", "pakete", "durchsage", "nicht_stoeren", "ablageort",
+                 "liste_teilen"}
 
 
 class Assistent:
@@ -1945,6 +1966,15 @@ class Assistent:
                                           args.get("plan", ""))
             if name == "kochmodus":
                 return ui.kochen_ausfuehren(args.get("aktion", "nochmal"), args)
+            if name == "ablageort":
+                daten = {"ding": (args.get("ding") or "").strip(), "ort": (args.get("ort") or "").strip()}
+                if args.get("aktion") != "liste" and not daten["ding"]:
+                    return "Was denn?"
+                if args.get("aktion") == "merken" and not daten["ort"]:
+                    return "Wo liegt es?"
+                return ui.ablage.ausfuehren(args.get("aktion", "suchen"), daten, profil=pid)
+            if name == "liste_teilen":
+                return ui.liste_teilen(args.get("liste") or "einkauf", args.get("wie") or "handy")
             if name == "pakete":
                 return ui.pakete_abfragen(args.get("tage") or 14)
             if name == "durchsage":
@@ -2392,6 +2422,18 @@ def aufnehmen(lesen, block, pause_s=1.4, max_s=40, start_timeout_s=6.0, verwerfe
 
 
 def sprache_erkennen(audio, sprache="de-DE"):
+    """Je nach Einstellung lokal (Whisper, nichts verlaesst den PC) oder ueber Google.
+    Fehlt das lokale Modell oder geht etwas schief, faellt er auf Google zurueck."""
+    stufe = load_config().get("stt_stufe", "google")
+    if stufe in ("klein", "genau"):
+        import spracherkennung
+
+        try:
+            return spracherkennung.erkennen(audio, daten_ordner() / "modelle", stufe, sprache[:2])
+        except ValueError:
+            raise
+        except Exception as e:
+            print(f"Lokale Spracherkennung: {e} - nehme Google")
     import speech_recognition as sr
 
     erkenner = sr.Recognizer()
@@ -3012,6 +3054,9 @@ class App(ctk.CTk):
         self.pin_sperre_bis = 0.0
         self.planer = alltag.Planer(daten_ordner() / "erinnerungen.json", self.erinnerung_faellig)
         self.kochsitzung = None
+        import ablage
+
+        self.ablage = ablage.Ablage(daten_ordner())
         self.box_server = None
         self.box_verzeichnis = None
         self.box_assistent = None
@@ -3103,6 +3148,11 @@ class App(ctk.CTk):
         self.after(2500, self._start_meldungen)
         threading.Thread(target=self._heimkehr_beobachten, daemon=True).start()
         threading.Thread(target=self._routinen_zeitplan_beobachten, daemon=True).start()
+        self._waechter_einrichten()
+        import spracherkennung
+
+        spracherkennung.vorladen(daten_ordner() / "modelle", load_config().get("stt_stufe", "google"))
+        self.after(1500, self._einrichtung_pruefen)
         threading.Thread(target=self.boxen_starten, daemon=True).start()
         if profile().erkennung_moeglich and cfg.get("stimmerkennung", True):
             threading.Thread(target=lambda: stimmerkenner_holen(), daemon=True).start()   # Modell vorab laden
@@ -3178,6 +3228,10 @@ class App(ctk.CTk):
         if not info["available"]:
             if not still:
                 messagebox.showinfo(APP_NAME, f"Du hast die neueste Version ({info['current']}).", parent=self)
+            return
+        pause = load_config().get("update_pause_bis")
+        if still and pause and updater._v(info["latest"]) <= updater._v(pause):
+            self.status(f"Version {info['latest']} wird nicht automatisch installiert (du bist bewusst zurueckgegangen).")
             return
         if self.state() == "withdrawn":
             self.fenster_zeigen()
@@ -3478,6 +3532,9 @@ class App(ctk.CTk):
             except Exception:
                 pass
         hud_setzen(zustand="offline")
+        import waechter
+
+        waechter.sauber_beendet(daten_ordner())
         if self.box_server:
             self.box_server.beenden()
         if self.hud_server:
@@ -4102,6 +4159,95 @@ class App(ctk.CTk):
         self.status("Denke nach ...")
         threading.Thread(target=self._arbeiten, args=(text, bild, anhang), daemon=True).start()
 
+    # --- Selbstheilung
+    def _waechter_einrichten(self):
+        import waechter
+
+        ordner = daten_ordner()
+        meldung = waechter.absturz_meldung_holen(ordner)
+        waechter.gestartet(ordner)
+        if "--ohne-waechter" not in sys.argv and not os.environ.get("JARVIS_OHNE_WAECHTER"):
+            waechter.waechter_starten(ordner, os.getpid())
+
+        def schlagen():
+            waechter.herzschlag(ordner)
+            self.after(10000, schlagen)
+        self.after(10000, schlagen)
+        if meldung:
+            self.after(4000, lambda: self.melden(load_config().get("name", "Jarvis"), meldung))
+
+    # --- Listen teilen
+    def liste_teilen(self, liste="einkauf", wie="handy"):
+        import teilen
+
+        p = profile()
+        eintraege = self.listen.offene(liste, p.aktiv)
+        name = {"einkauf": "Einkaufsliste", "todo": "To-do-Liste", "notizen": "Notizen"}.get(liste, liste)
+        if not eintraege:
+            return f"Die {name} ist leer."
+        text = teilen.listen_text(liste, eintraege)
+        cfg = load_config()
+        dienst = teilen.handy_dienst(cfg.get("handy_benachrichtigung"))
+        if wie == "handy" and dienst and cfg.get("ha_token"):
+            _, fehler = ha_anfrage(cfg, "POST", f"/api/services/notify/{dienst}", {"title": name, "message": text})
+            if not fehler:
+                return f"Die {name} ist auf deinem Handy."
+            self.status(f"Handy-Nachricht ging nicht: {fehler}")
+        self.im_ui(lambda: QrFenster(self, name, text))
+        grund = "" if wie == "qr" else (" Fuer die Nachricht aufs Handy in den Einstellungen unter Dienste den "
+                                         "Handy-Dienst aus Home Assistant eintragen." if not dienst else "")
+        return f"Ich zeige die {name} als QR-Code, einfach mit der Handykamera abscannen.{grund}"
+
+    # --- Sichern und Wiederherstellen
+    def sicherung_erstellen(self, ziel, mit_schluesseln=False):
+        import sichern
+
+        skills_ordner = Path(os.path.dirname(sys.executable if getattr(sys, "frozen", False) else os.path.abspath(__file__))) / "Skills"
+        pfad, inhalt = sichern.sichern(ziel, daten_ordner(), CONFIG_PATH, MEMORY_PATH, skills_ordner, mit_schluesseln, APP_VERSION)
+        return pfad, inhalt
+
+    def sicherung_einspielen(self, zip_pfad):
+        import sichern
+
+        skills_ordner = Path(os.path.dirname(sys.executable if getattr(sys, "frozen", False) else os.path.abspath(__file__))) / "Skills"
+        vorher = daten_ordner() / "fehlerberichte" / f"vor-wiederherstellung-{dt.datetime.now():%Y%m%d-%H%M%S}.zip"
+        vorher.parent.mkdir(parents=True, exist_ok=True)
+        info = sichern.wiederherstellen(zip_pfad, daten_ordner(), CONFIG_PATH, MEMORY_PATH, skills_ordner, vorher)
+        return info, vorher
+
+    # --- Zurueck zu einer frueheren Version
+    def version_zurueck(self, eintrag):
+        import updater
+
+        self.status(f"Lade Version {eintrag['version']} ...")
+
+        def laden():
+            try:
+                pfad = updater.zurueck_laden(eintrag, self.status)
+            except Exception as e:
+                self.im_ui(lambda f=e: messagebox.showerror(APP_NAME, f"Zurueck auf {eintrag['version']} ging nicht: {f}", parent=self))
+                return
+            basis = load_json(CONFIG_PATH, {})
+            basis["update_pause_bis"] = APP_VERSION     # automatische Updates erst wieder ab einer neueren Version
+            save_json(CONFIG_PATH, basis)
+            updater.zurueck_installieren(pfad)
+            self.im_ui(self.beenden)
+
+        threading.Thread(target=laden, daemon=True).start()
+
+    # --- Ersteinrichtung
+    def _einrichtung_pruefen(self):
+        basis = load_json(CONFIG_PATH, {})
+        if basis.get("einrichtung_fertig"):
+            return
+        # Wer Jarvis schon eingerichtet hat (Schluessel oder Abo), bekommt den Assistenten nicht aufgedraengt
+        if basis.get("api_key") or basis.get("anbieter") in ("claude_abo", "chatgpt_abo", "ollama"):
+            basis["einrichtung_fertig"] = True
+            save_json(CONFIG_PATH, basis)
+            return
+        self.fenster_zeigen()
+        Einrichtung(self)
+
     # --- Kochmodus
     def kochen_ausfuehren(self, aktion, wert=None, box=None):
         import kochen
@@ -4280,6 +4426,9 @@ class App(ctk.CTk):
             self.box_server.led(box_id, "bereit")
             return
         self.box_sagen([box_id], antwort if not antwort.startswith("Fehler") else "Da ist etwas schiefgegangen.")
+        cfg = load_config()
+        if cfg.get("folgefragen", True) and not antwort.startswith("Fehler") and self.box_server:
+            self.box_server.befehl(box_id, {"typ": "zuhoeren", "sekunden": int(float(cfg.get("folge_sekunden", 5) or 5))})
 
     def box_knopf(self, box_id, aktion):
         if aktion != "stopp":
@@ -4482,6 +4631,15 @@ class App(ctk.CTk):
                     return antwort, False
             if pakete.lokaler_befehl(text):
                 return self.pakete_abfragen(), False
+            import ablage
+            import teilen
+
+            ablagebefehl = ablage.lokaler_befehl(text)
+            if ablagebefehl:
+                return self.ablage.ausfuehren(*ablagebefehl, profil=profile().aktiv), False
+            teilbefehl = teilen.lokaler_befehl(text)
+            if teilbefehl:
+                return self.liste_teilen(**teilbefehl[1]), False
             ruhe = nicht_stoeren_befehl(text)
             if ruhe:
                 return nicht_stoeren_setzen(*ruhe), False
@@ -4714,15 +4872,17 @@ class App(ctk.CTk):
             return
         self.status(f"Bereit (letzte Antwort nach {time.time() - start:.1f} s)")
         cfg = load_config()
-        weiter = (self.per_sprache and wird_gesprochen and not stumm and not self.dolmetscher and
-                  (cfg.get("gespraechsmodus") or (cfg.get("nachfrage_zuhoeren", True) and ist_rueckfrage(antwort))))
+        lang = cfg.get("gespraechsmodus") or (cfg.get("nachfrage_zuhoeren", True) and ist_rueckfrage(antwort))
+        # Folgefrage ("und morgen?"): kurz zuhoeren - nicht, wenn Musik laeuft (die wuerde er sonst "hoeren")
+        kurz = cfg.get("folgefragen", True) and not medien_spieler().spielt() and not antwort.startswith("Fehler")
+        weiter = self.per_sprache and wird_gesprochen and not stumm and not self.dolmetscher and (lang or kurz)
         if weiter:
             # wie in einem echten Gespraech: direkt auf die Antwort warten, ohne "Hey Jarvis"
-            self.im_ui(lambda: self.sprechen(nachfrage=True))
+            self.im_ui(lambda: self.sprechen(nachfrage=True, kurz=not lang))
         else:
             self.im_ui(self.lauscher_fortsetzen)
 
-    def sprechen(self, nachfrage=False):
+    def sprechen(self, nachfrage=False, kurz=False):
         if self.beschaeftigt:
             return
         cfg = load_config()
@@ -4733,6 +4893,11 @@ class App(ctk.CTk):
         self.status("Ich hoere zu ... einfach antworten" if nachfrage else "Hoere zu ... jetzt sprechen")
         pause = float(cfg.get("sprechpause", 1.4))
         frist = max(3.0, min(20.0, float(cfg.get("zuhoer_sekunden", 7) or 7))) if nachfrage else 6.0
+        if nachfrage and kurz:
+            try:
+                frist = max(2.0, min(15.0, float(cfg.get("folge_sekunden", 5) or 5)))
+            except (TypeError, ValueError):
+                frist = 5.0
         if nachfrage and cfg.get("zuhoer_ton"):
             signalton()
 
@@ -5435,6 +5600,7 @@ class EinstellungsFenster(ctk.CTkToplevel):
         feld("stimmhoehe", "Stimmhoehe (z. B. -6Hz = etwas tiefer, +0Hz = normal)")
         feld("stimmtempo", "Sprechtempo (z. B. -5% langsamer, +10% schneller)")
 
+        self.stt_bereich(rahmen, cfg)
         ctk.CTkLabel(rahmen, text="Mikrofon", font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=8, pady=(16, 0))
         self.mikro_regler = {}
         self.geraete_bereich(rahmen, cfg)
@@ -5529,6 +5695,12 @@ class EinstellungsFenster(ctk.CTkToplevel):
         self.gespraech_var = ctk.BooleanVar(value=bool(cfg.get("gespraechsmodus", False)))
         ctk.CTkCheckBox(rahmen, text="Gespraechsmodus: nach jeder Antwort kurz weiter zuhoeren",
                         variable=self.gespraech_var).pack(anchor="w", padx=8, pady=(6, 0))
+        self.folge_var = ctk.BooleanVar(value=bool(cfg.get("folgefragen", True)))
+        ctk.CTkCheckBox(rahmen, text="Folgefragen ohne 'Hey Jarvis' (nach jeder Antwort kurz zuhoeren, z. B. 'und morgen?')",
+                        variable=self.folge_var).pack(anchor="w", padx=8, pady=(6, 0))
+        feld("folge_sekunden", "Wie lange er auf eine Folgefrage wartet (Sekunden, 2 bis 15)")
+        ctk.CTkLabel(rahmen, text="Laeuft gerade Radio, wartet er nicht auf Folgefragen (sonst wuerde er das Radio 'hoeren').",
+                     text_color="gray", anchor="w", justify="left", wraplength=480).pack(fill="x", padx=8)
         self.zuhoerton_var = ctk.BooleanVar(value=bool(cfg.get("zuhoer_ton", False)))
         ctk.CTkCheckBox(rahmen, text="Leiser Ton, wenn er weiter zuhoert", variable=self.zuhoerton_var).pack(anchor="w", padx=8, pady=(6, 0))
         feld("zuhoer_sekunden", "Wie lange er nach seiner Antwort wartet (Sekunden, 3 bis 20)")
@@ -5604,6 +5776,7 @@ class EinstellungsFenster(ctk.CTkToplevel):
         self.update_box.pack(anchor="w", padx=8, pady=(10, 0))
         self.zugang_bereich(rahmen)
 
+        self.system_extras(rahmen)
         ctk.CTkLabel(rahmen, text="Skills", font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=8, pady=(16, 0))
         ctk.CTkButton(rahmen, text="Skills - selbst gelernte Faehigkeiten (an/aus, loeschen)",
                       command=master.skills_zeigen).pack(anchor="w", padx=8, pady=(14, 0))
@@ -5629,6 +5802,7 @@ class EinstellungsFenster(ctk.CTkToplevel):
         feld("ha_url", "Home-Assistant-Adresse")
         feld("ha_token", "Home-Assistant-Token (Profil > Sicherheit > Langlebige Zugriffstoken)", geheim=True)
         feld("ha_person", "Home-Assistant-Person fuer 'Willkommen zu Hause' (z. B. person.tobias, pro Profil)")
+        feld("handy_benachrichtigung", "Handy fuer 'Schick mir die Einkaufsliste' (HA-Dienst, z. B. mobile_app_pixel_7, pro Profil)")
 
         ctk.CTkLabel(rahmen, text="Spotify", font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=8, pady=(16, 0))
         ctk.CTkButton(rahmen, text="Spotify einrichten und verbinden", command=lambda: SpotifyFenster(self)
@@ -5772,6 +5946,149 @@ class EinstellungsFenster(ctk.CTkToplevel):
         modell = self.felder["model"]
         modell.delete(0, "end")
         modell.insert(0, ANBIETER[schluessel][1])
+
+    def stt_bereich(self, rahmen, cfg):
+        import spracherkennung
+
+        ctk.CTkLabel(rahmen, text="Spracherkennung", font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=8, pady=(16, 0))
+        ctk.CTkLabel(rahmen, text="Google: kein Download, braucht Internet, Saetze gehen an Google. Lokal: nichts verlaesst den "
+                                  "PC; 'klein' ist schnell (auch fuer schwaechere Rechner), 'genau' versteht Deutsch besser "
+                                  "(fuer PC und Mini-PC). Das Modell wird beim Speichern einmalig geladen. Der Dolmetscher "
+                                  "nutzt weiter Google.", text_color="gray", anchor="w", justify="left", wraplength=480
+                     ).pack(fill="x", padx=8)
+        jetzt = spracherkennung.STUFEN.get(cfg.get("stt_stufe", "google"), spracherkennung.STUFEN["google"])["name"]
+        self.stt_var = ctk.StringVar(value=jetzt)
+        for k, info in spracherkennung.STUFEN.items():
+            da = spracherkennung.vorhanden(daten_ordner() / "modelle", k)
+            zusatz = "" if not info["groesse"] else (" - geladen" if da else f" - {info['groesse'] // 1_000_000} MB Download")
+            ctk.CTkRadioButton(rahmen, text=info["name"] + zusatz, value=info["name"], variable=self.stt_var
+                               ).pack(anchor="w", padx=8, pady=3)
+        self.stt_hinweis = ctk.CTkLabel(rahmen, text="", text_color="gray", anchor="w", justify="left", wraplength=480)
+        self.stt_hinweis.pack(fill="x", padx=8)
+        ctk.CTkButton(rahmen, text="PC messen und Stufe vorschlagen", width=240, fg_color="#0b3a4a", hover_color="#145b73",
+                      command=self.stt_messen).pack(anchor="w", padx=8, pady=(4, 0))
+
+    def stt_messen(self):
+        import spracherkennung
+
+        m = spracherkennung.rechner_messen()
+        self.stt_var.set(spracherkennung.STUFEN[m["vorschlag"]]["name"])
+        self.stt_hinweis.configure(text=spracherkennung.vorschlag_text(m) + f" (Messung: {m['gflops']} GFLOPS, "
+                                        f"{m['kerne']} Kerne)")
+
+    def system_extras(self, rahmen):
+        import updater
+
+        ctk.CTkButton(rahmen, text="Fruehere Version wiederherstellen ...", width=260, fg_color="#0b3a4a", hover_color="#145b73",
+                      command=self.version_waehlen).pack(anchor="w", padx=8, pady=(10, 0))
+        self.version_text = ctk.CTkLabel(rahmen, text="Falls ein Update Probleme macht: zurueck zu einer frueheren Version. "
+                                                      "Einstellungen und Gedaechtnis bleiben erhalten.", text_color="gray",
+                                         anchor="w", justify="left", wraplength=480)
+        self.version_text.pack(fill="x", padx=8)
+        ctk.CTkLabel(rahmen, text="Sichern und Wiederherstellen", font=("Segoe UI", 15, "bold"), anchor="w"
+                     ).pack(fill="x", padx=8, pady=(16, 0))
+        ctk.CTkLabel(rahmen, text="Alles Persoenliche (Einstellungen, Gedaechtnis, Listen, Erinnerungen, Routinen, Profile, Skills) "
+                                  "in eine Datei - fuer einen neuen PC oder nach einer Neuinstallation. Anmeldungen (Kalender, "
+                                  "Spotify, Postfach ...) sind an diesen PC gebunden und muessen neu verbunden werden.",
+                     text_color="gray", anchor="w", justify="left", wraplength=480).pack(fill="x", padx=8)
+        self.schluessel_var = ctk.BooleanVar(value=False)
+        ctk.CTkCheckBox(rahmen, text="API-Schluessel und Tokens mitsichern (Datei dann gut aufbewahren!)",
+                        variable=self.schluessel_var).pack(anchor="w", padx=8, pady=(6, 0))
+        zeile = ctk.CTkFrame(rahmen, fg_color="transparent")
+        zeile.pack(fill="x", padx=8, pady=6)
+        ctk.CTkButton(zeile, text="Sicherung erstellen", command=self.sicherung).pack(side="left")
+        ctk.CTkButton(zeile, text="Sicherung einspielen", fg_color="#0b3a4a", hover_color="#145b73",
+                      command=self.wiederherstellung).pack(side="left", padx=8)
+        ctk.CTkLabel(rahmen, text="Datenschutz und Einrichtung", font=("Segoe UI", 15, "bold"), anchor="w"
+                     ).pack(fill="x", padx=8, pady=(16, 0))
+        zeile = ctk.CTkFrame(rahmen, fg_color="transparent")
+        zeile.pack(fill="x", padx=8, pady=6)
+        ctk.CTkButton(zeile, text="Was weiss Jarvis? (Datenschutz)", command=lambda: DatenschutzFenster(self.master)
+                      ).pack(side="left")
+        ctk.CTkButton(zeile, text="Einrichtung erneut starten", fg_color="#0b3a4a", hover_color="#145b73",
+                      command=lambda: (self.destroy(), Einrichtung(self.master))).pack(side="left", padx=8)
+        ctk.CTkButton(zeile, text="Fehlerbericht", fg_color="#0b3a4a", hover_color="#145b73",
+                      command=lambda: threading.Thread(target=lambda: self.master.melden(
+                          "Jarvis", self.master.fehlerbericht_erstellen()), daemon=True).start()).pack(side="left")
+
+    def version_waehlen(self):
+        import updater
+
+        if not updater.is_installed():
+            self.version_text.configure(text="Das geht nur in der installierten Version.")
+            return
+        self.version_text.configure(text="Suche fruehere Versionen ...")
+
+        def suchen():
+            try:
+                liste = updater.versionen(APP_VERSION)
+            except Exception as e:
+                self.master.im_ui(lambda f=e: self.winfo_exists() and self.version_text.configure(text=f"Geht gerade nicht: {f}"))
+                return
+            self.master.im_ui(lambda: self.winfo_exists() and self._version_auswahl(liste))
+        threading.Thread(target=suchen, daemon=True).start()
+
+    def _version_auswahl(self, liste):
+        if not liste:
+            self.version_text.configure(text="Keine fruehere Version gefunden.")
+            return
+        fenster = ctk.CTkToplevel(self)
+        fenster.title("Fruehere Version")
+        fenster.geometry("420x380")
+        fenster.after(150, fenster.lift)
+        ctk.CTkLabel(fenster, text=f"Installiert: {APP_VERSION}. Zurueck zu:", anchor="w").pack(fill="x", padx=14, pady=(14, 6))
+        for e in liste:
+            ctk.CTkButton(fenster, text=f"Version {e['version']}  ({e['datum']})",
+                          command=lambda x=e: self._version_bestaetigen(fenster, x)).pack(fill="x", padx=14, pady=3)
+        self.version_text.configure(text="")
+
+    def _version_bestaetigen(self, fenster, eintrag):
+        if not messagebox.askyesno(APP_NAME, f"Zurueck zu Version {eintrag['version']}? Jarvis wird kurz beendet und startet "
+                                             f"danach neu. Neuere Versionen spielt er erst wieder automatisch ein, wenn es eine "
+                                             f"neuere als {APP_VERSION} gibt.", parent=fenster):
+            return
+        fenster.destroy()
+        self.destroy()
+        self.master.version_zurueck(eintrag)
+
+    def sicherung(self):
+        import sichern
+
+        ziel = filedialog.asksaveasfilename(parent=self, title="Sicherung speichern", defaultextension=".zip",
+                                            initialfile=sichern.standard_name(), filetypes=[("Jarvis-Sicherung", "*.zip")])
+        if not ziel:
+            return
+        try:
+            pfad, inhalt = self.master.sicherung_erstellen(ziel, bool(self.schluessel_var.get()))
+        except Exception as e:
+            messagebox.showerror(APP_NAME, f"Sichern ging nicht: {e}", parent=self)
+            return
+        messagebox.showinfo(APP_NAME, f"Gesichert: {', '.join(inhalt)}\n\n{pfad}", parent=self)
+
+    def wiederherstellung(self):
+        import sichern
+
+        quelle = filedialog.askopenfilename(parent=self, title="Sicherung waehlen", filetypes=[("Jarvis-Sicherung", "*.zip")])
+        if not quelle:
+            return
+        try:
+            info = sichern.pruefen(quelle)
+        except ValueError as e:
+            messagebox.showerror(APP_NAME, str(e), parent=self)
+            return
+        if not messagebox.askyesno(APP_NAME, f"Sicherung vom {info.get('zeit', '?')[:10]} einspielen ({', '.join(info.get('inhalt', []))})?"
+                                             "\n\nDer jetzige Stand wird vorher automatisch gesichert. Jarvis startet danach neu.",
+                                   parent=self):
+            return
+        try:
+            _, vorher = self.master.sicherung_einspielen(quelle)
+        except Exception as e:
+            messagebox.showerror(APP_NAME, f"Einspielen ging nicht: {e}", parent=self)
+            return
+        messagebox.showinfo(APP_NAME, f"Eingespielt. Der vorherige Stand liegt hier:\n{vorher}\n\nJarvis startet jetzt neu.",
+                            parent=self)
+        self.destroy()
+        self.master.neustarten()
 
     def postfach_bereich(self, rahmen):
         import pakete
@@ -5970,6 +6287,15 @@ class EinstellungsFenster(ctk.CTkToplevel):
             cfg[k] = e.get().strip()
         cfg["anbieter"] = self.anbieter_namen.get(self.anbieter_var.get(), "gemini")
         cfg["chatgpt_hintergrund"] = bool(self.chatgpt_hintergrund_var.get())
+        cfg["folgefragen"] = bool(self.folge_var.get())
+        try:
+            cfg["folge_sekunden"] = max(2, min(15, int(float(str(cfg.get("folge_sekunden") or 5).replace(",", ".")))))
+        except ValueError:
+            cfg["folge_sekunden"] = 5
+        if hasattr(self, "stt_var"):
+            import spracherkennung
+
+            cfg["stt_stufe"] = next((k for k, v in spracherkennung.STUFEN.items() if v["name"] == self.stt_var.get()), "google")
         if hasattr(self, "boxen_var"):
             cfg["boxen_aktiv"] = bool(self.boxen_var.get())
             try:
@@ -6195,6 +6521,13 @@ class EinstellungsFenster(ctk.CTkToplevel):
                 self.postfach_uebernehmen()
             except Exception as e:
                 print(f"Postfach speichern: {e}")
+        if alt.get("stt_stufe") != cfg.get("stt_stufe") and cfg.get("stt_stufe") != "google":
+            import spracherkennung
+
+            if spracherkennung.vorhanden(daten_ordner() / "modelle", cfg["stt_stufe"]):
+                spracherkennung.vorladen(daten_ordner() / "modelle", cfg["stt_stufe"])
+            else:
+                stt_laden_im_hintergrund(self.master, cfg["stt_stufe"])
         if any(alt.get(k) != cfg.get(k) for k in ("boxen_aktiv", "boxen_port")):
             threading.Thread(target=self.master.boxen_neu_starten, daemon=True).start()
         self.master.wallpaper_geaendert(alt, cfg)
@@ -6207,6 +6540,299 @@ class EinstellungsFenster(ctk.CTkToplevel):
     def destroy(self):
         mikrofon_einstellen(load_config())   # beim Abbrechen nicht gespeicherte Regler zuruecknehmen
         super().destroy()
+
+
+class QrFenster(ctk.CTkToplevel):
+    """Liste als QR-Code: mit der Handykamera abscannen, dann steht der Text auf dem Handy (ohne App, ohne Internet)."""
+
+    def __init__(self, master, titel, text):
+        super().__init__(master)
+        import teilen
+        from PIL import ImageTk
+
+        self.title(titel)
+        self.geometry("420x560")
+        self.after(150, self.lift)
+        ctk.CTkLabel(self, text="Mit der Handykamera abscannen", font=("Segoe UI", 15, "bold")).pack(pady=(14, 6))
+        self.bild = ctk.CTkImage(light_image=teilen.qr_bild(text), size=(340, 340))
+        ctk.CTkLabel(self, image=self.bild, text="").pack(pady=4)
+        feld = ctk.CTkTextbox(self, height=110)
+        feld.insert("1.0", text)
+        feld.configure(state="disabled")
+        feld.pack(fill="x", padx=14, pady=(6, 4))
+        ctk.CTkButton(self, text="Text kopieren", command=lambda: (self.clipboard_clear(), self.clipboard_append(text))
+                      ).pack(pady=(2, 12))
+
+
+class DatenschutzFenster(ctk.CTkToplevel):
+    """Was Jarvis gespeichert hat, wo es liegt, was ins Internet geht - einzeln oder alles loeschen."""
+
+    def __init__(self, master):
+        super().__init__(master)
+        self.app = master
+        self.title("Datenschutz - was weiss Jarvis?")
+        self.geometry("720x640")
+        self.after(150, self.lift)
+        self.inhalt = ctk.CTkScrollableFrame(self, fg_color="transparent")
+        self.inhalt.pack(fill="both", expand=True, padx=8, pady=8)
+        self.zeigen()
+
+    def zeigen(self):
+        import datenschutz
+
+        for kind in self.inhalt.winfo_children():
+            kind.destroy()
+        cfg = load_config()
+        ctk.CTkLabel(self.inhalt, text="Auf diesem PC gespeichert", font=("Segoe UI", 16, "bold"), anchor="w").pack(fill="x", padx=6)
+        ctk.CTkLabel(self.inhalt, text=f"Alles liegt in {daten_ordner()} (und Einstellungen/Gedaechtnis in deinem "
+                                       "Benutzerordner). Nichts davon liegt auf GitHub.", text_color="gray", anchor="w",
+                     justify="left", wraplength=660).pack(fill="x", padx=6)
+        for k in datenschutz.lokale_daten(daten_ordner(), MEMORY_PATH, cfg):
+            rahmen = ctk.CTkFrame(self.inhalt)
+            rahmen.pack(fill="x", padx=6, pady=4)
+            ctk.CTkLabel(rahmen, text=f"{k['name']}" + (f"  ({k['umfang']})" if k["umfang"] else ""),
+                         font=("Segoe UI", 13, "bold"), anchor="w").pack(fill="x", padx=8, pady=(6, 0))
+            ctk.CTkLabel(rahmen, text=k["was"], text_color="gray", anchor="w", justify="left", wraplength=640
+                         ).pack(fill="x", padx=8)
+            zeile = ctk.CTkFrame(rahmen, fg_color="transparent")
+            zeile.pack(fill="x", padx=8, pady=(2, 6))
+            if k["id"] == "gedaechtnis":
+                ctk.CTkButton(zeile, text="Ansehen", width=90, command=self.app.gedaechtnis_zeigen
+                              if hasattr(self.app, "gedaechtnis_zeigen") else lambda: None).pack(side="left")
+            ctk.CTkButton(zeile, text="Loeschen", width=90, fg_color="#5a1f1f", hover_color="#7a2a2a",
+                          command=lambda kat=k: self.loeschen(kat)).pack(side="left", padx=6)
+        ctk.CTkLabel(self.inhalt, text="Was ins Internet geht", font=("Segoe UI", 16, "bold"), anchor="w"
+                     ).pack(fill="x", padx=6, pady=(14, 0))
+        for zeile in datenschutz.ins_internet(cfg):
+            ctk.CTkLabel(self.inhalt, text="- " + zeile, anchor="w", justify="left", wraplength=660).pack(fill="x", padx=6)
+        ctk.CTkLabel(self.inhalt, text="Tipp: Mit der Spracherkennung 'Lokal' (Einstellungen > Sprache) verlassen deine "
+                                       "Aufnahmen den PC nicht mehr.", text_color="gray", anchor="w", justify="left",
+                     wraplength=660).pack(fill="x", padx=6, pady=(4, 0))
+        ctk.CTkButton(self.inhalt, text="Alles loeschen und Jarvis zuruecksetzen", fg_color="#5a1f1f", hover_color="#7a2a2a",
+                      command=self.alles_loeschen).pack(anchor="w", padx=6, pady=(18, 10))
+
+    def loeschen(self, kat):
+        if not messagebox.askyesno(APP_NAME, f"'{kat['name']}' wirklich loeschen? Das laesst sich nicht rueckgaengig machen.",
+                                   parent=self):
+            return
+        if kat["id"] == "einstellungen":
+            cfg = load_config()
+            for k in ("routinen", "radio_favoriten", "wetter_ort", "anrede", "eigene_persoenlichkeit", "radio_letzter"):
+                cfg[k] = DEFAULT_CONFIG.get(k, "")
+            config_speichern(cfg)
+        else:
+            for d in kat["dateien"]:
+                try:
+                    Path(d).unlink()
+                except OSError:
+                    pass
+        if kat["id"] == "profile":
+            _PROFILE["obj"] = None
+        self.zeigen()
+
+    def alles_loeschen(self):
+        if not messagebox.askyesno(APP_NAME, "Wirklich ALLES loeschen? Einstellungen, Gedaechtnis, Listen, Erinnerungen, "
+                                             "Profile, Anmeldungen und Boxen. Jarvis startet danach wie neu installiert.",
+                                   parent=self):
+            return
+        if not messagebox.askyesno(APP_NAME, "Letzte Rueckfrage: wirklich alles loeschen?", parent=self):
+            return
+        import shutil
+
+        behalten = {"zugangscode.txt", "modelle"}        # Zugangscode fuer Updates und grosse Modelle bleiben
+        for eintrag in daten_ordner().iterdir():
+            if eintrag.name in behalten:
+                continue
+            try:
+                shutil.rmtree(eintrag) if eintrag.is_dir() else eintrag.unlink()
+            except OSError:
+                pass
+        for datei in (CONFIG_PATH, MEMORY_PATH):
+            try:
+                datei.unlink()
+            except OSError:
+                pass
+        self.destroy()
+        self.app.neustarten()
+
+
+class Einrichtung(ctk.CTkToplevel):
+    """Ersteinrichtung in wenigen Schritten: Name, KI, Mikrofon/Lautsprecher, Spracherkennung, Ort, Test."""
+
+    SEITEN = ["Willkommen", "KI", "Mikrofon und Lautsprecher", "Spracherkennung", "Wohnort", "Fertig"]
+
+    def __init__(self, master):
+        super().__init__(master)
+        self.app = master
+        self.title("Jarvis einrichten")
+        self.geometry("640x560")
+        self.transient(master)
+        self.after(150, self.lift)
+        self.cfg = load_config()
+        self.seite = 0
+        self.kopf = ctk.CTkLabel(self, text="", font=("Segoe UI", 18, "bold"), anchor="w")
+        self.kopf.pack(fill="x", padx=18, pady=(14, 0))
+        self.schritt = ctk.CTkLabel(self, text="", text_color="gray", anchor="w")
+        self.schritt.pack(fill="x", padx=18)
+        self.koerper = ctk.CTkFrame(self, fg_color="transparent")
+        self.koerper.pack(fill="both", expand=True, padx=18, pady=8)
+        leiste = ctk.CTkFrame(self, fg_color="transparent")
+        leiste.pack(fill="x", padx=18, pady=(0, 14))
+        self.zurueck_knopf = ctk.CTkButton(leiste, text="Zurueck", width=100, fg_color="#0b3a4a", hover_color="#145b73",
+                                           command=lambda: self.gehe(-1))
+        self.zurueck_knopf.pack(side="left")
+        ctk.CTkButton(leiste, text="Spaeter", width=90, fg_color="#3a3a3a", hover_color="#505050",
+                      command=self.spaeter).pack(side="left", padx=8)
+        self.weiter_knopf = ctk.CTkButton(leiste, text="Weiter", width=120, command=lambda: self.gehe(1))
+        self.weiter_knopf.pack(side="right")
+        self.werte = {}
+        self.zeigen()
+
+    def text(self, inhalt, grau=False):
+        ctk.CTkLabel(self.koerper, text=inhalt, text_color="gray" if grau else None, anchor="w", justify="left",
+                     wraplength=590).pack(fill="x", pady=(6, 0))
+
+    def eingabe(self, schluessel, beschriftung, geheim=False):
+        ctk.CTkLabel(self.koerper, text=beschriftung, anchor="w").pack(fill="x", pady=(10, 0))
+        e = ctk.CTkEntry(self.koerper, show="*" if geheim else "")
+        e.insert(0, str(self.cfg.get(schluessel, "") or ""))
+        e.pack(fill="x")
+        self.werte[schluessel] = e
+
+    def zeigen(self):
+        import audiogeraete
+
+        for kind in self.koerper.winfo_children():
+            kind.destroy()
+        name = self.SEITEN[self.seite]
+        self.kopf.configure(text=name)
+        self.schritt.configure(text=f"Schritt {self.seite + 1} von {len(self.SEITEN)}")
+        self.zurueck_knopf.configure(state="normal" if self.seite else "disabled")
+        self.weiter_knopf.configure(text="Fertig" if self.seite == len(self.SEITEN) - 1 else "Weiter")
+        if name == "Willkommen":
+            self.text("Hallo! Ich bin Jarvis. In ein paar Schritten richten wir alles ein - das dauert etwa zwei Minuten. "
+                      "Alles laesst sich spaeter unter Einstellungen aendern.")
+            self.eingabe("anrede", "Wie soll ich dich nennen? (z. B. Sir, Tom, Lisa)")
+        elif name == "KI":
+            self.text("Fuer Fragen und Gespraeche brauche ich eine KI. Am einfachsten und kostenlos: Google Gemini. "
+                      "Den Schluessel bekommst du in einer Minute unter aistudio.google.com (mit deinem Google-Konto, "
+                      "'Get API key').")
+            ctk.CTkLabel(self.koerper, text="KI-Anbieter", anchor="w").pack(fill="x", pady=(10, 0))
+            self.anbieter_namen = {v[2]: k for k, v in ANBIETER.items()}
+            self.anbieter_var = ctk.StringVar(value=ANBIETER.get(self.cfg.get("anbieter", "gemini"), ANBIETER["gemini"])[2])
+            ctk.CTkOptionMenu(self.koerper, values=[v[2] for v in ANBIETER.values()], variable=self.anbieter_var
+                              ).pack(fill="x")
+            self.eingabe("api_key", "API-Schluessel (bei ChatGPT-Abo, Claude-Abo und Ollama leer lassen)", geheim=True)
+            self.text("ChatGPT- oder Claude-Abo: hier waehlen und danach unter Einstellungen > KI anmelden.", grau=True)
+        elif name == "Mikrofon und Lautsprecher":
+            try:
+                eingaenge, ausgaenge = audiogeraete.geraete(eingang=True), audiogeraete.geraete(eingang=False)
+            except Exception:
+                eingaenge, ausgaenge = [], []
+            self.geraete = {}
+            for schluessel, beschriftung, namen in (("mikrofon_geraet", "Mikrofon", eingaenge),
+                                                    ("ausgabe_geraet", "Lautsprecher", ausgaenge)):
+                ctk.CTkLabel(self.koerper, text=beschriftung, anchor="w").pack(fill="x", pady=(10, 0))
+                var = ctk.StringVar(value=self.cfg.get(schluessel) or audiogeraete.STANDARD)
+                ctk.CTkOptionMenu(self.koerper, values=[audiogeraete.STANDARD] + namen, variable=var,
+                                  dynamic_resizing=False).pack(fill="x")
+                self.geraete[schluessel] = var
+            zeile = ctk.CTkFrame(self.koerper, fg_color="transparent")
+            zeile.pack(fill="x", pady=10)
+            ctk.CTkButton(zeile, text="Lautsprecher testen", command=self.ton_testen).pack(side="left")
+            ctk.CTkButton(zeile, text="Mikrofon testen", fg_color="#0b3a4a", hover_color="#145b73",
+                          command=lambda: MikrofonTest(self)).pack(side="left", padx=8)
+        elif name == "Spracherkennung":
+            import spracherkennung
+
+            messung = spracherkennung.rechner_messen()
+            self.text("Wie soll ich verstehen, was du sagst?")
+            self.text(spracherkennung.vorschlag_text(messung), grau=True)
+            self.stufe_var = ctk.StringVar(value=spracherkennung.STUFEN[self.cfg.get("stt_stufe") if self.cfg.get("stt_stufe")
+                                           not in (None, "google") else messung["vorschlag"]]["name"])
+            for k, info in spracherkennung.STUFEN.items():
+                groesse = f" - einmalig {info['groesse'] // 1_000_000} MB laden" if info["groesse"] else " - kein Download"
+                ctk.CTkRadioButton(self.koerper, text=info["name"] + groesse, value=info["name"], variable=self.stufe_var
+                                   ).pack(anchor="w", pady=4)
+            self.text("Lokal: Aufnahmen verlassen den PC nicht. Google: kein Download, braucht Internet.", grau=True)
+            self.stt_status = ctk.CTkLabel(self.koerper, text="", anchor="w")
+            self.stt_status.pack(fill="x", pady=6)
+        elif name == "Wohnort":
+            import schnell
+
+            self.eingabe("wetter_ort", "Dein Ort (fuer Wetter und Briefing)")
+            ctk.CTkLabel(self.koerper, text="Bundesland (fuer Feiertage)", anchor="w").pack(fill="x", pady=(10, 0))
+            self.land_var = ctk.StringVar(value=schnell.BUNDESLAENDER.get(self.cfg.get("bundesland", ""), schnell.BUNDESLAENDER[""]))
+            ctk.CTkOptionMenu(self.koerper, values=list(schnell.BUNDESLAENDER.values()), variable=self.land_var).pack(fill="x")
+        else:
+            self.text("Fertig! Sag 'Hey Jarvis' und stell mir eine Frage - zum Beispiel 'Wie wird das Wetter morgen?' oder "
+                      "'Stell einen Timer auf 10 Minuten'.")
+            self.text("Tipps: Unter Einstellungen > Alltag legst du Routinen an ('Gute Nacht'). 'Melde ein Problem' legt "
+                      "einen Fehlerbericht auf den Desktop, falls mal etwas klemmt.", grau=True)
+            ctk.CTkButton(self.koerper, text="Jarvis sagt Hallo", command=self.ton_testen).pack(anchor="w", pady=12)
+
+    def _uebernehmen(self):
+        import audiogeraete
+        import schnell
+        import spracherkennung
+
+        for k, e in self.werte.items():
+            try:
+                self.cfg[k] = e.get().strip()
+            except Exception:
+                pass
+        self.werte = {}
+        name = self.SEITEN[self.seite]
+        if name == "KI":
+            self.cfg["anbieter"] = self.anbieter_namen.get(self.anbieter_var.get(), "gemini")
+            self.cfg["model"] = ANBIETER[self.cfg["anbieter"]][1] or self.cfg.get("model", "")
+        elif name == "Mikrofon und Lautsprecher":
+            for k, var in self.geraete.items():
+                self.cfg[k] = "" if var.get() == audiogeraete.STANDARD else var.get()
+            mikrofon_einstellen(self.cfg)
+        elif name == "Spracherkennung":
+            stufe = next(k for k, v in spracherkennung.STUFEN.items() if v["name"] == self.stufe_var.get())
+            self.cfg["stt_stufe"] = stufe
+            if stufe != "google" and not spracherkennung.vorhanden(daten_ordner() / "modelle", stufe):
+                stt_laden_im_hintergrund(self.app, stufe)
+        elif name == "Wohnort":
+            self.cfg["bundesland"] = next((k for k, v in schnell.BUNDESLAENDER.items() if v == self.land_var.get()), "")
+        config_speichern(self.cfg)
+
+    def gehe(self, richtung):
+        self._uebernehmen()
+        if self.seite == len(self.SEITEN) - 1 and richtung > 0:
+            basis = load_json(CONFIG_PATH, {})
+            basis["einrichtung_fertig"] = True
+            save_json(CONFIG_PATH, basis)
+            self.destroy()
+            return
+        self.seite = max(0, min(len(self.SEITEN) - 1, self.seite + richtung))
+        self.zeigen()
+
+    def spaeter(self):
+        self._uebernehmen()
+        self.destroy()
+
+    def ton_testen(self):
+        self._uebernehmen()
+        anrede = self.cfg.get("anrede") or "Sir"
+        threading.Thread(target=vorlesen, args=(f"Hallo {anrede}. Ich bin bereit.", load_config()), daemon=True).start()
+
+
+def stt_laden_im_hintergrund(app, stufe):
+    """Sprachmodell laden, Fortschritt in der Statuszeile; bis es da ist, nimmt Jarvis Google."""
+    import spracherkennung
+
+    def arbeiten():
+        try:
+            spracherkennung.laden(daten_ordner() / "modelle", stufe, app.status)
+            spracherkennung.vorladen(daten_ordner() / "modelle", stufe)
+            app.melden("Jarvis", f"Die Spracherkennung '{spracherkennung.STUFEN[stufe]['name']}' ist bereit. "
+                                 "Ab jetzt verstehe ich dich ohne Internet.")
+        except Exception as e:
+            app.melden("Jarvis", f"Die lokale Spracherkennung konnte nicht geladen werden ({e}). Bis dahin nutze ich Google.")
+    threading.Thread(target=arbeiten, daemon=True).start()
 
 
 class MikrofonTest(ctk.CTkToplevel):
@@ -6968,7 +7594,8 @@ def selbsttest():
 
     for modul in ("customtkinter", "requests", "bs4", "PIL", "edge_tts", "speech_recognition", "numpy",
                   "pypdf", "docx", "bedienen", "icalendar", "recurring_ical_events", "kalender", "twitch", "aiohttp",
-                  "medien", "schnell", "audiogeraete", "miniaudio", "boxen", "kochen", "pakete", "fehlerbericht"):
+                  "medien", "schnell", "audiogeraete", "miniaudio", "boxen", "kochen", "pakete", "fehlerbericht",
+                  "spracherkennung", "ablage", "sichern", "waechter", "datenschutz", "teilen", "qrcode"):
         pruefe(f"Modul {modul}", lambda m=modul: importlib.import_module(m) and None)
     for modul in ("pyaudio", "openwakeword", "pvporcupine", "psutil", "pystray", "pyttsx3", "onnxruntime", "sherpa_onnx",
                   "uiautomation"):
@@ -7443,6 +8070,20 @@ def selbsttest():
 
     pruefe("Kochmodus, Pakete, Boxen, Nicht stoeren", haushalt_pruefen)
 
+    def extras_pruefen():
+        import extras_test
+
+        assert extras_test.pruefen()
+        namen = {t["function"]["name"] for t in TOOLS}
+        assert {"ablageort", "liste_teilen"} <= namen and {"ablageort", "liste_teilen"} <= BOX_WERKZEUGE
+        assert DEFAULT_CONFIG["stt_stufe"] == "google" and DEFAULT_CONFIG["folgefragen"] is True
+        import sherpa_onnx
+
+        assert hasattr(sherpa_onnx.OfflineRecognizer, "from_whisper")        # lokale Spracherkennung moeglich
+        return "Ablageorte, Listen teilen (QR), Sichern, Waechter, Datenschutz, Spracherkennung (Stufen), fruehere Versionen"
+
+    pruefe("Spracherkennung, Sichern, Waechter, Datenschutz, Ablage", extras_pruefen)
+
     def kalender_pruefen():
         import kalender_test
 
@@ -7651,7 +8292,34 @@ def selbsttest():
     return fehler == 0
 
 
+def waechter_hauptprogramm():
+    """Eigener, unsichtbarer Prozess: passt auf Jarvis auf (siehe waechter.py)."""
+    import subprocess
+
+    import fehlerbericht
+    import waechter
+
+    i = sys.argv.index("--waechter")
+    pid, ordner = int(sys.argv[i + 1]), Path(sys.argv[i + 2])
+
+    def bericht(grund):
+        fehlerbericht.erstellen(ordner / "fehlerberichte", ordner, load_config(), APP_VERSION,
+                                f"Waechter: Jarvis {grund} ({dt.datetime.now():%d.%m.%Y %H:%M})")
+
+    def neu_starten():
+        flags = 0x00000008 | 0x00000200 if sys.platform == "win32" else 0
+        subprocess.Popen(waechter.startbefehl() + ["--neustart"], creationflags=flags, close_fds=True)
+
+    waechter.schleife(ordner, pid, bericht, neu_starten)
+
+
 if __name__ == "__main__":
+    if "--waechter" in sys.argv:
+        try:
+            waechter_hauptprogramm()
+        except Exception:
+            pass
+        sys.exit(0)
     if "--selftest" in sys.argv:
         sys.exit(0 if selbsttest() else 1)
     if "--skilltest" in sys.argv:

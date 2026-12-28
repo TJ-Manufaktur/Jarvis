@@ -41,7 +41,7 @@ ANLERN_SAETZE = [
 ]
 
 PERSOENLICHE_EINSTELLUNGEN = ("anrede", "charakter", "humor", "ehrlichkeit", "gespraechigkeit", "eigene_persoenlichkeit",
-                              "neugierig", "wetter_ort", "ha_person", "routinen")
+                              "neugierig", "wetter_ort", "ha_person", "routinen", "handy_benachrichtigung")
 GAST = "gast"
 HAUPT = "haupt"
 

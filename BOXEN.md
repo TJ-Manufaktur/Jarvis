@@ -24,6 +24,8 @@ Das Hirn ist Jarvis auf dem PC (später auf einem festen Knotenpunkt). Home Assi
 3. Binärnachrichten mit PCM, 16 kHz, mono, 16 bit little endian (z. B. alle 100 ms 3200 Bytes).
 4. Nach ca. 1 s Stille (VAD in der Box) oder beim Loslassen: `{"typ": "aufnahme_ende"}`. Höchstens 20 s.
 5. Jarvis erkennt den Text, antwortet und schickt die Antwort als Ton (siehe unten).
+6. Folgefragen: Danach kommt `{"typ": "zuhoeren", "sekunden": 5}`. Die Box nimmt dann ohne Aktivierungswort auf,
+   sobald jemand innerhalb dieser Zeit spricht (wieder mit `aufnahme_start` ... `aufnahme_ende`), sonst nichts.
 
 ## Ton (Jarvis → Box)
 

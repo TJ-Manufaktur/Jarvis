@@ -38,6 +38,14 @@ Persönlicher KI-Desktop-Assistent für Windows (nur privater Gebrauch). Sprache
   (`boxen.json`). Protokoll in `BOXEN.md`. Box-Anfragen laufen ueber `App._beantworten(..., box=id)` und einen eigenen
   `Assistent(nur_haus=True)` mit `BOX_WERKZEUGE` – nie PC-Steuerung, Rueckfragen werden abgelehnt (`BoxOberflaeche`).
   Durchsagen, Gegensprechen (Halbduplex), Raumbezug, Musik auf Boxen (`BoxSenke`). `boxen_test.py` mit nachgebauter Box.
+- `spracherkennung.py` – Stufen `stt_stufe`: google | klein (Whisper base int8) | genau (Whisper small int8) ueber
+  sherpa-onnx; Modelle bei Bedarf von den sherpa-onnx-Releases (SHA-256 gepinnt) nach `%LOCALAPPDATA%\Jarvis\modelle\stt-*`.
+  `sprache_erkennen()` nutzt die Stufe, faellt bei fehlendem Modell auf Google zurueck. `rechner_messen()` fuer den Vorschlag.
+- `ablage.py` (Ablageorte pro Profil), `teilen.py` (Liste als QR-Code oder per HA-Notify `handy_benachrichtigung`),
+  `sichern.py` (Sicherung/Wiederherstellung ohne PC-gebundene Anmeldungen), `datenschutz.py` (Uebersicht, `DatenschutzFenster`),
+  `waechter.py` (Selbstheilung: Prozess `--waechter`, Herzschlag, `sauber_beendet` in `beenden`), Ersteinrichtung `Einrichtung`.
+  Zurueck zu frueherer Version: `updater.versionen/zurueck_laden/zurueck_installieren` (ZIP direkt, Installer laedt immer die
+  neueste), danach `update_pause_bis`. Folgefragen: `folgefragen`/`folge_sekunden`. `extras_test.py` testet alles ohne Netz.
 - `stimmprofile.py` – Sprechererkennung (CAM++ über sherpa-onnx, Modell in `modelle/`), Profile mit persönlichen Einstellungen (`PERSOENLICHE_EINSTELLUNGEN`). Einstellungen immer über `config_speichern(cfg)` speichern (beachtet das aktive Profil), Gedächtnis über `gedaechtnis_laden(profil)`.
 - `kalender.py` – Kalender pro Stimmprofil (`kalender_obj(pid)`, Ordner `%LOCALAPPDATA%\Jarvis\kalender\<profil>`):
   Google (OAuth Desktop mit PKCE, Zugangsdatei `google_client.json` für alle Profile), Apple/iCloud (CalDAV, App-Passwort mit DPAPI),

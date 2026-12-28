@@ -246,3 +246,101 @@ def run_setup(pfad):
     flags = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
     subprocess.Popen([pfad, "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS"],
                      creationflags=flags if sys.platform.startswith("win") else 0, close_fds=True)
+
+
+# ---------------------------------------------------------------- Zurueck zu einer frueheren Version
+
+APP_ZIP = "Jarvis-app.zip"
+
+
+def versionen(aktuelle_version, anzahl=8):
+    """Fruehere Versionen (neueste zuerst), die sich wieder einspielen lassen:
+    [{'version', 'zip_url', 'sha_url', 'privat', 'datum'}]. Nur Versionen mit Programm-ZIP und Pruefsumme."""
+    code = code_lesen()
+    if code:
+        r = _api(f"https://api.github.com/repos/{UPDATE_REPO}/releases?per_page=30", code)
+        if r.status_code in (401, 403):
+            raise ZugangFehler("Dein Zugangscode fuer Updates ist ungueltig oder wurde gesperrt.")
+        r.raise_for_status()
+        daten, schluessel, privat = r.json(), "url", True
+    else:
+        daten = json.loads(_get(f"https://api.github.com/repos/{REPO}/releases?per_page=30", aktuelle_version))
+        schluessel, privat = "browser_download_url", False
+    liste = []
+    for rel in daten:
+        if rel.get("draft") or rel.get("prerelease"):
+            continue
+        dateien = {a["name"]: a[schluessel] for a in rel.get("assets", [])}
+        version = (rel.get("tag_name") or "").lstrip("vV")
+        if APP_ZIP in dateien and APP_ZIP + ".sha256" in dateien and _v(version) < _v(aktuelle_version):
+            liste.append({"version": version, "zip_url": dateien[APP_ZIP], "sha_url": dateien[APP_ZIP + ".sha256"],
+                          "privat": privat, "datum": (rel.get("published_at") or "")[:10]})
+    liste.sort(key=lambda x: _v(x["version"]), reverse=True)
+    return liste[:anzahl]
+
+
+def _laden(url, privat, ziel=None, progress=None):
+    h = hashlib.sha256()
+    if privat:
+        antwort = _api(url, code_lesen(), accept="application/octet-stream", stream=True, timeout=60)
+        if antwort.status_code in (401, 403, 404):
+            raise ZugangFehler("Dein Zugangscode fuer Updates ist ungueltig oder wurde gesperrt.")
+        antwort.raise_for_status()
+        stuecke, gesamt = antwort.iter_content(1 << 16), int(antwort.headers.get("Content-Length") or 0)
+    else:
+        antwort = urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Jarvis"}), timeout=60)
+        gesamt = int(antwort.headers.get("Content-Length") or 0)
+        stuecke = iter(lambda: antwort.read(1 << 16), b"")
+    daten = bytearray() if ziel is None else None
+    fertig = 0
+    with (open(ziel, "wb") if ziel else open(os.devnull, "wb")) as f:
+        for stueck in stuecke:
+            if ziel:
+                f.write(stueck)
+            else:
+                daten.extend(stueck)
+            h.update(stueck)
+            fertig += len(stueck)
+            if progress and gesamt:
+                progress(f"Version wird geladen ... {fertig * 100 // gesamt} %")
+    return h.hexdigest(), (bytes(daten) if daten is not None else None)
+
+
+def zurueck_laden(eintrag, progress=None):
+    """Laedt das Programm-ZIP der frueheren Version und prueft die SHA-256-Pruefsumme. Gibt den Pfad zurueck."""
+    ziel = os.path.join(tempfile.gettempdir(), f"Jarvis-app-{eintrag['version']}.zip")
+    _, sha_text = _laden(eintrag["sha_url"], eintrag["privat"])
+    erwartet = sha_text.decode("ascii", errors="replace").split()[0].strip().lower()
+    ist, _ = _laden(eintrag["zip_url"], eintrag["privat"], ziel, progress)
+    if ist != erwartet:
+        os.unlink(ziel)
+        raise RuntimeError("Pruefsumme der frueheren Version stimmt nicht - abgebrochen.")
+    return ziel
+
+
+ZURUECK_SKRIPT = r"""
+$ErrorActionPreference = 'Continue'
+$alt = [int]$env:JARVIS_PID
+for ($i = 0; $i -lt 60 -and (Get-Process -Id $alt -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 500 }
+Stop-Process -Id $alt -Force -ErrorAction SilentlyContinue
+Start-Sleep -Milliseconds 800
+$ziel = $env:JARVIS_ORDNER
+Remove-Item -LiteralPath (Join-Path $ziel '_internal') -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath (Join-Path $ziel 'Jarvis.exe') -Force -ErrorAction SilentlyContinue
+& "$env:SystemRoot\System32\tar.exe" -xf $env:JARVIS_ZIP -C $ziel
+if (-not (Test-Path -LiteralPath (Join-Path $ziel 'Jarvis.exe'))) {
+  Expand-Archive -LiteralPath $env:JARVIS_ZIP -DestinationPath $ziel -Force
+}
+Remove-Item -LiteralPath $env:JARVIS_ZIP -Force -ErrorAction SilentlyContinue
+Start-Process -FilePath (Join-Path $ziel 'Jarvis.exe')
+"""
+
+
+def zurueck_installieren(zip_pfad):
+    """Spielt das ZIP ein, sobald Jarvis beendet ist, und startet Jarvis neu (ohne Installer: der laedt immer die
+    neueste Version). Einstellungen, Gedaechtnis und Skills bleiben unberuehrt."""
+    ordner = os.path.dirname(sys.executable)
+    umgebung = dict(os.environ, JARVIS_PID=str(os.getpid()), JARVIS_ORDNER=ordner, JARVIS_ZIP=zip_pfad)
+    flags = 0x00000008 | 0x00000200 | 0x08000000      # DETACHED_PROCESS | NEW_PROCESS_GROUP | NO_WINDOW
+    subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ZURUECK_SKRIPT],
+                     env=umgebung, creationflags=flags if sys.platform.startswith("win") else 0, close_fds=True)

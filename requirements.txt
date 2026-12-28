@@ -13,3 +13,4 @@ recurring-ical-events>=3.0
 tzdata
 sentencepiece
 miniaudio>=1.59
+qrcode>=7.4
