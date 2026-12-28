@@ -2518,10 +2518,57 @@ _EINHEITEN = [
 ]
 
 
+# Feste Saetze in Jarvis sind ohne Umlaute geschrieben ("laeuft"). Die Stimme liest das sonst falsch ("Lauft").
+_KEIN_UMLAUT = re.compile(
+    r"^(?:michael\w*|raphael\w*|israel\w*|samuel\w*|manuel\w*|daniel\w*|gabriel\w*|joel|noel|aerob\w*|aero\w*|"
+    r"poet\w*|poesie\w*|goethe\w*|oboe\w*|aloe\w*|koexist\w*|true|blue|queue|value\w*|continue\w*|sue|joe|toe|shoe|"
+    r"segoe|silentlycontinue|zuerst|zuerkenn\w*|mae?x|query|request\w*|bauer\w*)$", re.I)
+_SZ = [(r"groess", "größ"), (r"\bgross", "groß"), (r"heiss", "heiß"), (r"weiss", "weiß"), (r"schliess", "schließ"),
+       (r"strasse", "straße"), (r"\bfuss", "fuß"), (r"gruess", "grüß"), (r"\bspass", "spaß"), (r"maessig", "mäßig"),
+       (r"gemaess", "gemäß"), (r"tschuess", "tschüss"), (r"giess", "gieß"), (r"geniess", "genieß"), (r"stoss", "stoß"),
+       (r"suess", "süß"), (r"\bbloss", "bloß"), (r"\bausser", "außer"), (r"\bdraussen", "draußen"), (r"\bgruss", "gruß")]
+
+
+def _umlaute_im_wort(wort):
+    if _KEIN_UMLAUT.match(wort) or not re.search(r"ae|oe|ue|ss", wort, re.I):
+        return wort
+    gross_anfang = wort[:1].isupper()
+    if "ss" in wort.lower():                 # erst die festen Woerter mit ß (Begruessung, Strasse, heisst)
+        klein = wort.lower()
+        for muster, ersatz in _SZ:
+            klein = re.sub(muster, ersatz, klein)
+        if klein != wort.lower():
+            wort = (klein[:1].upper() + klein[1:]) if gross_anfang else klein
+
+    def ersetzen(m):
+        a, b = m.group(1), m.group(2)
+        vorher = m.string[max(0, m.start() - 1):m.start()].lower()
+        nachher = m.string[m.end():m.end() + 2].lower()
+        if a.lower() == "u" and (vorher in ("q", "e", "a") or nachher.startswith("ll") and vorher in ("t", "n", "u", "e", "i", "d", "x")):
+            return m.group(0)          # Quelle, neue, Steuer, bauen, aktuell, manuell, eventuell
+        if a.lower() == "a" and m.start() == 0 and nachher.startswith("r"):
+            return m.group(0)
+        if a.lower() == "o" and vorher == "o":
+            return m.group(0)
+        umlaut = {"a": "ä", "o": "ö", "u": "ü"}[a.lower()]
+        return umlaut.upper() if a.isupper() else umlaut
+
+    return re.sub(r"([aouAOU])([eE])", ersetzen, wort)
+
+
+def umlaute_herstellen(text):
+    """'Gerade laeuft 1LIVE' -> 'Gerade läuft 1LIVE'. Texte, die schon Umlaute haben (KI-Antworten), bleiben wie sie sind."""
+    if not text or re.search(r"[äöüÄÖÜß]", text):
+        return text
+    return re.sub(r"[A-Za-zäöüßÄÖÜ]+", lambda m: _umlaute_im_wort(m.group(0)), text)
+
+
 def fuer_sprache_bereinigen(text, englisch=False):
     """Macht aus einer Chat-Antwort fluessig sprechbaren Text: keine Markdown-Zeichen, Listen werden zu Saetzen,
     Abkuerzungen, Einheiten und Uhrzeiten werden ausgeschrieben - so stockt die Stimme nicht."""
     text = text or ""
+    if not englisch:
+        text = umlaute_herstellen(text)
     text = re.sub(r"```.*?```", " Den Code findest du im Chatfenster. ", text, flags=re.S)
     text = re.sub(r"\[([^\]]+)\]\(https?://[^)]+\)", r"\1", text)          # Markdown-Links -> nur der Text
     text = re.sub(r"https?://\S+", " (Link im Chat) " if not englisch else " (link in the chat) ", text)
@@ -8080,6 +8127,12 @@ def selbsttest():
         import sherpa_onnx
 
         assert hasattr(sherpa_onnx.OfflineRecognizer, "from_whisper")        # lokale Spracherkennung moeglich
+        # Umlaute fuer die Stimme ("laeuft" wurde als "Lauft" gesprochen)
+        for roh, soll in (("Gerade laeuft 1LIVE.", "Gerade läuft 1LIVE."), ("Der Ersatzschluessel", "Der Ersatzschlüssel"),
+                          ("neue aktuelle Quelle, Steuer, bauen, zuerst", "neue aktuelle Quelle, Steuer, bauen, zuerst"),
+                          ("Begruessung in der Grossen Strasse", "Begrüßung in der Großen Straße"),
+                          ("Michael, eventuell, Muell", "Michael, eventuell, Müll"), ("Schön, laeuft", "Schön, laeuft")):
+            assert umlaute_herstellen(roh) == soll, (roh, umlaute_herstellen(roh))
         return "Ablageorte, Listen teilen (QR), Sichern, Waechter, Datenschutz, Spracherkennung (Stufen), fruehere Versionen"
 
     pruefe("Spracherkennung, Sichern, Waechter, Datenschutz, Ablage", extras_pruefen)
