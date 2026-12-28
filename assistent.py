@@ -54,7 +54,7 @@ ANBIETER = {
     "openrouter": ("https://openrouter.ai/api/v1/chat/completions",
                    "openrouter/auto", "OpenRouter (viele Modelle, Guthaben noetig)"),
     "ollama": ("http://localhost:11434/v1/chat/completions",
-               "llama3.1", "Ollama (lokal auf dem PC, kostenlos, kein Schluessel)"),
+               "qwen3.5:9b", "Ollama (lokal auf dem PC, kostenlos, kein Schluessel)"),
     "claude_abo": ("claude-code", "haiku",
                    "Claude ueber dein Claude-Abo (Claude Code installiert und angemeldet)"),
     "chatgpt_abo": ("chatgpt", "",
@@ -66,6 +66,8 @@ DEFAULT_CONFIG = {
     "anbieter": "gemini",
     "api_key": "",
     "model": "gemini-3.5-flash-lite",
+    "lokal_nachdenken": False,   # Ollama-Modelle (Qwen, Gemma) vor der Antwort "nachdenken" lassen (langsamer)
+    "lokal_werkzeuge_sparen": True,   # Ollama: nur passende Werkzeuge mitschicken (werkzeugwahl.py), False = immer alle
     "ha_url": "http://homeassistant.local:8123",
     "ha_token": "",
     "sprachausgabe": True,
@@ -1711,6 +1713,10 @@ class Assistent:
         return [t for t in TOOLS if t["function"]["name"] in BOX_WERKZEUGE]
 
     def werkzeug_ausfuehren(self, name, args, cfg):
+        if name == "werkzeuge_nachladen":      # nur bei lokalen Modellen, siehe werkzeugwahl.py
+            import werkzeugwahl
+
+            return werkzeugwahl.nachladen(args.get("bereich", ""))
         if self.nur_haus and name not in BOX_WERKZEUGE:
             return f"Das Werkzeug {name} ist von einer Box aus nicht erlaubt (nur am PC)."
         if name == "bildschirm_ansehen":
@@ -2006,6 +2012,12 @@ class Assistent:
             nutzlast["tools"] = werkzeuge if isinstance(werkzeuge, list) else alle_werkzeuge()
         if anbieter == "gemini":
             nutzlast["reasoning_effort"] = "low"  # weniger "Nachdenken" = deutlich schnellere Antworten
+        if anbieter == "ollama" and not cfg.get("lokal_nachdenken"):
+            nutzlast["reasoning_effort"] = "none"  # Qwen/Gemma: ohne langes Nachdenken antworten (Sprachassistent)
+        if anbieter == "ollama" and werkzeuge and cfg.get("lokal_werkzeuge_sparen", True):
+            import werkzeugwahl
+
+            nutzlast["tools"] = werkzeugwahl.auswahl(nutzlast["tools"], nachrichten)
         versuch = 0
         while True:
             try:
@@ -8197,6 +8209,34 @@ def selbsttest():
                 "briefing", "dolmetscher"} <= namen
 
     pruefe("Timer, Wecker, Wetter, Nachrichten, Listen", alltag_pruefen)
+
+    def werkzeugwahl_pruefen():
+        import types
+
+        import werkzeugwahl_test
+
+        ui = types.SimpleNamespace(status=lambda t: None)
+        assert werkzeugwahl_test.pruefen(TOOLS)
+        gesendet = []
+
+        class Probe(Assistent):
+            def _senden(self, adresse, cfg, nutzlast, lang=False):
+                gesendet.append(nutzlast)
+
+            def _auswerten(self, r):
+                return {}
+
+        probe, frage = Probe(ui), [{"role": "user", "content": "Wie wird das Wetter?"}]
+        for cfg in ({"anbieter": "ollama"}, {"anbieter": "ollama", "lokal_nachdenken": True, "lokal_werkzeuge_sparen": False},
+                    {"anbieter": "gemini"}):
+            probe.api({**cfg, "model": "x"}, frage, werkzeuge=TOOLS)
+        assert [g.get("reasoning_effort") for g in gesendet] == ["none", None, "low"]
+        assert len(gesendet[0]["tools"]) < len(TOOLS) == len(gesendet[1]["tools"]) == len(gesendet[2]["tools"])
+        assert "geladen" in Assistent(ui, nur_haus=True).werkzeug_ausfuehren(
+            "werkzeuge_nachladen", {"bereich": "musik"}, {})
+        return f"Ollama: {len(gesendet[0]['tools'])} statt {len(TOOLS)} Werkzeuge bei einer Wetterfrage"
+
+    pruefe("Lokale KI: Werkzeug-Vorauswahl", werkzeugwahl_pruefen)
 
     def medien_pruefen():
         import medien_test

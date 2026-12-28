@@ -64,6 +64,8 @@ Persönlicher KI-Desktop-Assistent für Windows (nur privater Gebrauch). Sprache
   geladen, SHA-256 gepinnt; Wörter per sentencepiece kodiert). `Wortsucher.abstimmen` für die Feinabstimmung (`WortAbstimmung`).
   Einstellung `eigenes_wort` hat Vorrang vor Porcupine/openWakeWord. `wortsuche_test.py` mit Proben in `testdaten/`.
 - `chatgpt_abo.py` – KI-Anbieter „ChatGPT über das Plus/Pro-Abo“ über OpenAIs offizielles „Sign in with ChatGPT“ (Responses API, stream=true, store=false); `chatgpt_test.py` simuliert Anmeldung und API. Hintergrund-Nutzung nur mit Zustimmung (`chatgpt_hintergrund`).
+- `werkzeugwahl.py` – Ollama bekommt nur passende Werkzeuge (Bereiche per Stichwort, `werkzeuge_nachladen` holt den Rest).
+  Neue Werkzeuge dort einem Bereich zuordnen (der Test prueft das). Aus: `lokal_werkzeuge_sparen`. `werkzeugwahl_test.py`.
 - `bedienen.py` – PC bedienen ohne Adminrechte: Fenster anordnen (Monitore, andocken), Maus/Tastatur per SendInput,
   Bedienelemente per UI Automation (`uiautomation`, optional), PowerShell-Befehle, Dateien (Loeschen in den Papierkorb).
   Notbremse `BEDIEN_STOPP` (Esc, Stopp, Maus in der linken oberen Ecke). Ausfuehrung in `Assistent.bedienen`.

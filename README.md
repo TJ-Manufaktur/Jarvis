@@ -185,7 +185,7 @@ Fehlerprotokoll: `%LOCALAPPDATA%\Jarvis\jarvis_fehler.log`.
 |---|---|---|---|
 | **Google Gemini** (Standard) | kostenlos mit Tageslimit | Auf aistudio.google.com mit Google-Konto anmelden → „Get API key“ → Schlüssel in die Einstellungen | Im kostenlosen Tarif darf Google deine Eingaben zur Verbesserung nutzen. Nichts Vertrauliches zeigen. |
 | **OpenRouter** | Modelle mit „:free“ kostenlos, sonst Guthaben | openrouter.ai → Keys | Gratis nur 50 Anfragen pro Tag; eine Frage an Jarvis kann mehrere Anfragen brauchen. |
-| **Ollama** | komplett kostenlos, läuft auf deinem PC | ollama.com installieren, dann z. B. `ollama pull llama3.1` | Braucht eine gute Grafikkarte; ohne ist es langsam. Bildschirm-Analyse nur mit Bild-Modellen. |
+| **Ollama** | komplett kostenlos, läuft auf deinem PC | ollama.com installieren, dann z. B. `ollama pull qwen3.5:9b` | Braucht eine gute Grafikkarte; ohne ist es langsam. Bildschirm-Analyse nur mit Bild-Modellen. |
 
 | **Claude über dein Abo** | keine Extrakosten, zählt zu deinen Abo-Limits | Claude Code installieren und anmelden (siehe unten) | Pro-, Max-, Ultra- oder Team-Abo nötig. Pro Antwort 2–5 Sekunden langsamer, weil jedes Mal Claude Code startet. |
 
