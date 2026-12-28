@@ -226,21 +226,30 @@ class Spieler:
 
         self._lock = threading.RLock()
         self.prozess = None
-        atexit.register(self.stoppen)       # beim Beenden von Jarvis nichts weiterspielen lassen
+        self.schleife = None     # KlangSchleife, wenn ein eigenes Ausgabegeraet gewaehlt ist
         self.was = None          # {"art": "radio|podcast|klang", "name": ..., "titel": ...}
+        atexit.register(self.stoppen)       # beim Beenden von Jarvis nichts weiterspielen lassen
 
     def spielt(self):
         with self._lock:
-            return bool(self.prozess and self.prozess.poll() is None)
+            return bool(self.prozess and self.prozess.poll() is None) or bool(self.schleife and self.schleife.laeuft())
+
+    def ducken(self, faktor):
+        """Nur fuer die eigene Klangschleife; der PowerShell-Spieler wird ueber pycaw leiser gedreht."""
+        if self.schleife:
+            self.schleife.geduckt = faktor
 
     def pids(self):
         with self._lock:
-            return {self.prozess.pid} if self.spielt() else set()
+            return {self.prozess.pid} if self.prozess and self.prozess.poll() is None else set()
 
     def stoppen(self):
         with self._lock:
             p, self.prozess, war = self.prozess, None, self.was
+            schleife, self.schleife = self.schleife, None
             self.was = None
+        if schleife:
+            schleife.anhalten()
         if p and p.poll() is None:
             try:
                 p.terminate()
@@ -252,11 +261,21 @@ class Spieler:
                     pass
         return war
 
-    def abspielen(self, url, info, lautstaerke=0.6, schleife=False, warten=17.0):
-        """Startet die Wiedergabe und wartet, bis Ton kommt. Wirft MedienFehler, wenn nicht."""
+    def abspielen(self, url, info, lautstaerke=0.6, schleife=False, warten=17.0, geraet=None, datei=None):
+        """Startet die Wiedergabe und wartet, bis Ton kommt. Wirft MedienFehler, wenn nicht.
+        geraet + datei: Klang direkt auf dem gewaehlten Ausgabegeraet (Radio-Streams immer ueber den Windows-Standard)."""
+        self.stoppen()
+        if geraet and datei:
+            import audiogeraete
+
+            s = audiogeraete.KlangSchleife(datei, geraet, lautstaerke)
+            if not s.starten():
+                raise MedienFehler("Das Ausgabegeraet laesst sich gerade nicht oeffnen.")
+            with self._lock:
+                self.schleife, self.was = s, dict(info)
+            return True
         if sys.platform != "win32":
             raise MedienFehler("Abspielen geht nur unter Windows.")
-        self.stoppen()
         umgebung = dict(os.environ, JARVIS_URL=str(url), JARVIS_LAUT=f"{max(0.05, min(1.0, lautstaerke)):.2f}",
                         JARVIS_SCHLEIFE="1" if schleife else "0", JARVIS_ELTERN=str(os.getpid()))
         p = subprocess.Popen(["powershell", "-NoProfile", "-NonInteractive", "-STA", "-ExecutionPolicy", "Bypass",

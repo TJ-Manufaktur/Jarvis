@@ -120,7 +120,65 @@ def pruefen():
     bb = schnell.feiertage(2026, "SN")["Buss- und Bettag"]
     assert bb == dt.date(2026, 11, 18), bb
     assert "Fronleichnam" not in schnell.feiertage(2026, "") and "Reformationstag" in schnell.feiertage(2026, "NI")
+    geraete_pruefen()
     return True
+
+
+class _FalschesPyAudio:
+    LISTE = [{"name": "Microsoft Soundmapper - Input", "hostApi": 0, "maxInputChannels": 2, "maxOutputChannels": 0},
+             {"name": "Mikrofon (Blue Yeti Stereo Micr", "hostApi": 0, "maxInputChannels": 2, "maxOutputChannels": 0},
+             {"name": "Lautsprecher (Realtek(R) Audio)", "hostApi": 0, "maxInputChannels": 0, "maxOutputChannels": 2},
+             {"name": "Mikrofon (Blue Yeti Stereo Microphone)", "hostApi": 1, "maxInputChannels": 2, "maxOutputChannels": 0},
+             {"name": "Kopfhoerer (Arctis 7 Game)", "hostApi": 0, "maxInputChannels": 0, "maxOutputChannels": 2}]
+
+    def __init__(self):
+        self.geoeffnet = []
+
+    def get_host_api_info_by_type(self, art):
+        return {"index": 0}
+
+    def get_default_host_api_info(self):
+        return {"index": 0}
+
+    def get_device_count(self):
+        return len(self.LISTE)
+
+    def get_device_info_by_index(self, i):
+        return self.LISTE[i]
+
+    def open(self, **optionen):
+        if optionen.get("input_device_index") == 4:
+            raise OSError("kaputt")
+        self.geoeffnet.append(optionen)
+        return optionen
+
+
+def geraete_pruefen():
+    import sys
+    import types
+
+    import audiogeraete
+
+    echt = sys.modules.get("pyaudio")
+    sys.modules["pyaudio"] = types.SimpleNamespace(PyAudio=_FalschesPyAudio, paMME=2, paInt16=8)
+    try:
+        pa = _FalschesPyAudio()
+        assert audiogeraete.geraete(pa, eingang=True) == ["Mikrofon (Blue Yeti Stereo Micr"]
+        assert audiogeraete.geraete(pa, eingang=False) == ["Lautsprecher (Realtek(R) Audio)", "Kopfhoerer (Arctis 7 Game)"]
+        assert audiogeraete.index_finden(pa, "Mikrofon (Blue Yeti Stereo Micr") == 1
+        assert audiogeraete.index_finden(pa, "Mikrofon (Blue Yeti Stereo Microphone)") == 3
+        assert audiogeraete.index_finden(pa, "Kopfhoerer (Arctis 7 Game)", eingang=False) == 4
+        assert audiogeraete.index_finden(pa, "abgesteckt") is None and audiogeraete.index_finden(pa, "") is None
+        audiogeraete.eingang_oeffnen(pa, "Mikrofon (Blue Yeti Stereo Micr", rate=16000)
+        assert pa.geoeffnet[-1] == {"input": True, "input_device_index": 1, "rate": 16000}
+        audiogeraete.eingang_oeffnen(pa, "abgesteckt", rate=16000)     # nicht da -> Windows-Standard
+        assert pa.geoeffnet[-1] == {"input": True, "rate": 16000}
+    finally:
+        if echt is None:
+            sys.modules.pop("pyaudio", None)
+        else:
+            sys.modules["pyaudio"] = echt
+    assert audiogeraete.leiser(b"\x10\x27\xf0\xd8", 0.5) == b"\x88\x13\x78\xec"     # 10000/-10000 -> 5000/-5000
 
 
 if __name__ == "__main__":

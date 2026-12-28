@@ -89,6 +89,8 @@ DEFAULT_CONFIG = {
     "mikro_wort": 50,            # Empfindlichkeit Aktivierungswort: 0 = reagiert selten, 100 = reagiert sehr leicht
     "mikro_sprache": 50,         # Empfindlichkeit Spracherkennung: 0 = nur laute Sprache, 100 = auch leise Sprache
     "mikro_verstaerkung": 100,   # digitale Verstaerkung in Prozent (100 = aus, bis 400 fuer leise Mikrofone)
+    "mikrofon_geraet": "",       # Name des Mikrofons (leer = Windows-Standard)
+    "ausgabe_geraet": "",        # Name des Lautsprechers/Kopfhoerers fuer Jarvis (leer = Windows-Standard)
     "stimmerkennung": True,
     "chatgpt_hintergrund": False,
     "befehle_ohne_rueckfrage": False,   # PowerShell-Befehle ohne Bestaetigung ausfuehren (nicht empfohlen)  # ChatGPT-Abo auch im Hintergrund nutzen (Lernen) - nur mit Zustimmung (OpenAI-Regel)      # an der Stimme erkennen, wer spricht (wenn Stimmprofile angelernt sind)
@@ -620,9 +622,13 @@ def musik_ducken(faktor=0.2):
                     lautstaerke.SetMasterVolume(_DUCKING[sitzung.ProcessId] * faktor, None)
     except Exception:
         pass
+    if _SPIELER:
+        _SPIELER.ducken(faktor)
 
 
 def musik_zurueck():
+    if _SPIELER:
+        _SPIELER.ducken(1.0)
     if not _DUCKING:
         return
     try:
@@ -2059,7 +2065,41 @@ UMGEBUNG = {"rauschen": 300.0}
 RATE = 16000
 
 # Empfindlichkeit des Mikrofons (wird beim Start und beim Speichern der Einstellungen aktualisiert)
-MIKROFON = {"wort": 50, "sprache": 50, "verstaerkung": 1.0, "wert": 0.0, "pegel": 0.0}
+MIKROFON = {"wort": 50, "sprache": 50, "verstaerkung": 1.0, "wert": 0.0, "pegel": 0.0, "geraet": "", "ausgabe": ""}
+
+
+def mikro_oeffnen(pa, block=1024):
+    """Mikrofon-Strom mit dem gewaehlten Geraet (faellt auf den Windows-Standard zurueck)."""
+    import pyaudio
+    import audiogeraete
+
+    return audiogeraete.eingang_oeffnen(pa, MIKROFON.get("geraet"), rate=RATE, channels=1, format=pyaudio.paInt16,
+                                        frames_per_buffer=block)
+
+
+def ausgabe_geraet():
+    """Gewaehltes Ausgabegeraet, wenn Jarvis selbst darauf abspielen kann - sonst None (Windows-Standard)."""
+    import audiogeraete
+
+    name = MIKROFON.get("ausgabe")
+    return name if audiogeraete.ausgabe_moeglich(name) else None
+
+
+def piepton(toene, stopp=None):
+    """[(Hz, ms), ...] auf dem gewaehlten Geraet, sonst wie bisher mit winsound."""
+    geraet = ausgabe_geraet()
+    if geraet:
+        try:
+            import audiogeraete
+
+            audiogeraete.piepen(toene, geraet, stopp)
+            return
+        except Exception as e:
+            print(f"Piepen auf {geraet} geht nicht: {e}")
+    import winsound
+
+    for hz, ms in toene:
+        winsound.Beep(hz, ms)
 
 
 def mikrofon_einstellen(cfg):
@@ -2071,6 +2111,10 @@ def mikrofon_einstellen(cfg):
     MIKROFON["wort"] = zahl("mikro_wort", 50, 0, 100)
     MIKROFON["sprache"] = zahl("mikro_sprache", 50, 0, 100)
     MIKROFON["verstaerkung"] = zahl("mikro_verstaerkung", 100, 100, 400) / 100.0
+    if "mikrofon_geraet" in cfg:        # die Regler-Vorschau uebergibt nur die Regler
+        MIKROFON["geraet"] = (cfg.get("mikrofon_geraet") or "").strip()
+    if "ausgabe_geraet" in cfg:
+        MIKROFON["ausgabe"] = (cfg.get("ausgabe_geraet") or "").strip()
 
 
 def wort_schwelle(sprechend=False):
@@ -2154,7 +2198,7 @@ def feste_aufnahme(sekunden, fortschritt=lambda rest: None, abbrechen=None):
     import pyaudio
 
     pa = pyaudio.PyAudio()
-    strom = pa.open(rate=RATE, channels=1, format=pyaudio.paInt16, input=True, frames_per_buffer=1024)
+    strom = mikro_oeffnen(pa, 1024)
     teile, gesamt = [], int(RATE * sekunden)
     try:
         while sum(len(t) for t in teile) // 2 < gesamt:
@@ -2185,7 +2229,7 @@ def mikrofon_aufnahme(pause_s=1.4, start_timeout_s=6.0, verwerfen_s=0.0):
     import pyaudio
 
     pa = pyaudio.PyAudio()
-    strom = pa.open(rate=RATE, channels=1, format=pyaudio.paInt16, input=True, frames_per_buffer=1024)
+    strom = mikro_oeffnen(pa, 1024)
     try:
         return aufnehmen(lambda n: verstaerken(strom.read(n, exception_on_overflow=False)), 1024, pause_s=pause_s,
                          start_timeout_s=start_timeout_s, verwerfen_s=verwerfen_s)
@@ -2454,7 +2498,13 @@ def vorlesen(text, cfg, hud=False):
         marken.extend(_marken_zuordnen(text, roh))
         try:
             if not SPRACH_STOPP.is_set():
-                mp3_abspielen(pfad, beim_start=ton_startet)
+                geraet = ausgabe_geraet()
+                if geraet:
+                    import audiogeraete
+
+                    audiogeraete.mp3_abspielen(pfad, geraet, stopp=SPRACH_STOPP, beim_start=ton_startet)
+                else:
+                    mp3_abspielen(pfad, beim_start=ton_startet)
         finally:
             ton_endet()
         try:
@@ -2493,9 +2543,7 @@ def vorlesen(text, cfg, hud=False):
 
 def signalton():
     try:
-        import winsound
-
-        winsound.Beep(880, 120)
+        piepton([(880, 120)])
     except Exception:
         pass
 
@@ -2590,7 +2638,7 @@ class Aktivierungswort(threading.Thread):
             self.aktiv.wait()
             if self.beenden.is_set():
                 break
-            strom = pa.open(rate=RATE, channels=1, format=pyaudio.paInt16, input=True, frames_per_buffer=block)
+            strom = mikro_oeffnen(pa, block)
             lesen = lambda n: verstaerken(strom.read(n, exception_on_overflow=False))
             audio, ausgeloest = None, False
             try:
@@ -3496,10 +3544,7 @@ class App(ctk.CTk):
             if self.wecker_stopp.is_set():
                 return
             try:
-                import winsound
-
-                winsound.Beep(988, 160)
-                winsound.Beep(1319, 160)
+                piepton([(988, 160), (1319, 160)], self.wecker_stopp)
             except Exception:
                 time.sleep(0.32)
             time.sleep(0.12)
@@ -3954,7 +3999,8 @@ class App(ctk.CTk):
                 art = daten.get("art", "rauschen")
                 self.status("Bereite Einschlafgeraeusch vor ...")
                 pfad = medien.klang_datei(art, daten_ordner() / "klaenge")
-                spieler.abspielen(pfad.as_uri(), {"art": "klang", "name": medien.KLAENGE[art]}, laut * 0.8, schleife=True)
+                spieler.abspielen(pfad.as_uri(), {"art": "klang", "name": medien.KLAENGE[art]}, laut * 0.8, schleife=True,
+                                  geraet=ausgabe_geraet(), datei=pfad)
                 if daten.get("sekunden"):
                     import alltag
 
@@ -4774,6 +4820,7 @@ class EinstellungsFenster(ctk.CTkToplevel):
 
         ctk.CTkLabel(rahmen, text="Mikrofon", font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=8, pady=(16, 0))
         self.mikro_regler = {}
+        self.geraete_bereich(rahmen, cfg)
 
         def mikro_regler(schluessel, beschriftung, links, rechts, lo, hi, standard, einheit="%"):
             wert = int(float(cfg.get(schluessel, standard)))
@@ -5096,12 +5143,58 @@ class EinstellungsFenster(ctk.CTkToplevel):
         modell.delete(0, "end")
         modell.insert(0, ANBIETER[schluessel][1])
 
+    def geraete_bereich(self, rahmen, cfg):
+        """Auswahl fuer Mikrofon und Ausgabegeraet (Name wird gespeichert, nicht die Nummer)."""
+        import audiogeraete
+
+        try:
+            eingaenge, ausgaenge = audiogeraete.geraete(eingang=True), audiogeraete.geraete(eingang=False)
+        except Exception as e:
+            eingaenge, ausgaenge = [], []
+            print(f"Geraeteliste: {e}")
+        self.geraete_vars = {}
+
+        def auswahl(schluessel, beschriftung, namen):
+            gespeichert = cfg.get(schluessel) or ""
+            werte = [audiogeraete.STANDARD] + namen
+            if gespeichert and gespeichert not in werte:
+                werte.append(gespeichert)      # gerade nicht angesteckt: trotzdem gewaehlt lassen
+            ctk.CTkLabel(rahmen, text=beschriftung, anchor="w").pack(fill="x", padx=8, pady=(8, 0))
+            var = ctk.StringVar(value=gespeichert or audiogeraete.STANDARD)
+            ctk.CTkOptionMenu(rahmen, values=werte, variable=var, dynamic_resizing=False).pack(fill="x", padx=8)
+            self.geraete_vars[schluessel] = var
+
+        auswahl("mikrofon_geraet", "Welches Mikrofon Jarvis nutzt", eingaenge)
+        auswahl("ausgabe_geraet", "Wo Jarvis spricht (Lautsprecher oder Kopfhoerer)", ausgaenge)
+        hinweis = ("Gilt fuer Stimme, Signaltoene, Wecker und Einschlafgeraeusche. Radio und Podcasts laufen immer ueber "
+                   "das Windows-Standardgeraet. Ist das gewaehlte Geraet nicht angesteckt, nimmt Jarvis den Windows-Standard.")
+        if not audiogeraete.ausgabe_moeglich("test"):
+            hinweis += " Fuer ein eigenes Ausgabegeraet fehlt das Paket miniaudio - bis dahin spricht Jarvis ueber den Standard."
+        ctk.CTkLabel(rahmen, text=hinweis, text_color="gray", anchor="w", justify="left", wraplength=480
+                     ).pack(fill="x", padx=8)
+        ctk.CTkButton(rahmen, text="Ausgabe testen", width=130, fg_color="#0b3a4a", hover_color="#145b73",
+                      command=self.ausgabe_testen).pack(anchor="w", padx=8, pady=(4, 0))
+
+    def ausgabe_testen(self):
+        name = self.geraete_vars["ausgabe_geraet"].get()
+        alt = MIKROFON.get("ausgabe")
+        MIKROFON["ausgabe"] = "" if name == "Windows-Standard" else name
+
+        def arbeiten():
+            try:
+                vorlesen("Hallo, so klinge ich auf diesem Geraet.", load_config())
+            finally:
+                MIKROFON["ausgabe"] = alt
+        threading.Thread(target=arbeiten, daemon=True).start()
+
     def werte(self):
         cfg = load_config()
         for k, e in self.felder.items():
             cfg[k] = e.get().strip()
         cfg["anbieter"] = self.anbieter_namen.get(self.anbieter_var.get(), "gemini")
         cfg["chatgpt_hintergrund"] = bool(self.chatgpt_hintergrund_var.get())
+        for k, var in getattr(self, "geraete_vars", {}).items():
+            cfg[k] = "" if var.get() == "Windows-Standard" else var.get()
         cfg["stimme"] = self.stimmen_namen.get(self.stimme_var.get(), "de-DE-FlorianMultilingualNeural")
         cfg["sprachausgabe"] = bool(self.vorlesen_var.get())
         cfg["unterbrechen"] = bool(self.unterbrechen_var.get())
@@ -5312,7 +5405,7 @@ class EinstellungsFenster(ctk.CTkToplevel):
         config_speichern(cfg)
         mikrofon_einstellen(cfg)
         self.master.wallpaper_geaendert(alt, cfg)
-        if any(alt.get(k) != cfg.get(k) for k in ("eigenes_wort", "picovoice_key")):
+        if any(alt.get(k) != cfg.get(k) for k in ("eigenes_wort", "picovoice_key", "mikrofon_geraet")):
             self.master.lauscher_neu_starten()
         if any(alt.get(k) != cfg.get(k) for k in ("twitch_aktiv", "twitch_client_id")):
             self.master.stream_chat.neu_starten()
@@ -5361,7 +5454,7 @@ class MikrofonTest(ctk.CTkToplevel):
             import pyaudio
 
             pa = pyaudio.PyAudio()
-            strom = pa.open(rate=RATE, channels=1, format=pyaudio.paInt16, input=True, frames_per_buffer=1024)
+            strom = mikro_oeffnen(pa, 1024)
             self.eigener_strom = (pa, strom)
             while self.laeuft:
                 pegel = _lautstaerke(verstaerken(strom.read(1024, exception_on_overflow=False)))
@@ -6082,7 +6175,7 @@ def selbsttest():
 
     for modul in ("customtkinter", "requests", "bs4", "PIL", "edge_tts", "speech_recognition", "numpy",
                   "pypdf", "docx", "bedienen", "icalendar", "recurring_ical_events", "kalender", "twitch", "aiohttp",
-                  "medien", "schnell"):
+                  "medien", "schnell", "audiogeraete", "miniaudio"):
         pruefe(f"Modul {modul}", lambda m=modul: importlib.import_module(m) and None)
     for modul in ("pyaudio", "openwakeword", "pvporcupine", "psutil", "pystray", "pyttsx3", "onnxruntime", "sherpa_onnx",
                   "uiautomation"):
@@ -6513,7 +6606,16 @@ def selbsttest():
         assert routine_finden("Gute Nacht, Jarvis!", r)[0] == "Gute Nacht"
         assert routine_finden("Starte die Routine ich gehe", r)[0] == "Ich gehe"
         assert routine_finden("Gute Nacht und schlaf gut", r) is None
-        return "Radio, Podcasts, Klaenge, Rechnen, Feiertage, Routinen"
+        import miniaudio
+        import tempfile as _tmp
+
+        import medien
+
+        with _tmp.TemporaryDirectory() as ordner:      # Sprachausgabe auf eigenem Geraet: Entpacken muss gehen
+            ton = miniaudio.decode_file(str(medien.klang_datei("regen", ordner, sekunden=1, rate=8000)),
+                                        output_format=miniaudio.SampleFormat.SIGNED16, nchannels=2, sample_rate=44100)
+            assert ton.sample_rate == 44100 and ton.nchannels == 2 and len(ton.samples) == 88200
+        return "Radio, Podcasts, Klaenge, Rechnen, Feiertage, Routinen, Audiogeraete"
 
     pruefe("Radio, schnelle Antworten, Routinen", medien_pruefen)
 

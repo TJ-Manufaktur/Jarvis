@@ -24,6 +24,10 @@ Persönlicher KI-Desktop-Assistent für Windows (nur privater Gebrauch). Sprache
   mit Bundesland. `medien_test.py` testet Medien, schnelle Antworten, benannte Timer und Routinen ohne Internet.
 - Routinen: Einstellung `routinen` (pro Profil, nur lokal), `routinen_lesen`/`routine_finden`/`routinen_verwalten`,
   Ausfuehren ueber `App._beantworten(..., in_routine=True)`. Persoenliches (Routinen, Favoriten) nie ins Repo.
+- `audiogeraete.py` – Mikrofon und Ausgabegeraet waehlen (`mikrofon_geraet`, `ausgabe_geraet`, per Name gespeichert,
+  MME-Geraeteliste, sonst Windows-Standard). Mikrofon immer ueber `mikro_oeffnen(pa, block)` oeffnen. Ausgabe auf dem
+  Geraet: Stimme per miniaudio entpackt und ueber PyAudio, Toene ueber `piepton(...)`, Klaenge per `KlangSchleife`.
+  Radio/Podcasts bleiben auf dem Windows-Standard.
 - `stimmprofile.py` – Sprechererkennung (CAM++ über sherpa-onnx, Modell in `modelle/`), Profile mit persönlichen Einstellungen (`PERSOENLICHE_EINSTELLUNGEN`). Einstellungen immer über `config_speichern(cfg)` speichern (beachtet das aktive Profil), Gedächtnis über `gedaechtnis_laden(profil)`.
 - `kalender.py` – Kalender pro Stimmprofil (`kalender_obj(pid)`, Ordner `%LOCALAPPDATA%\Jarvis\kalender\<profil>`):
   Google (OAuth Desktop mit PKCE, Zugangsdatei `google_client.json` für alle Profile), Apple/iCloud (CalDAV, App-Passwort mit DPAPI),
