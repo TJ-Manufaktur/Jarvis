@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.16.1
+- Der Humor-Regler lässt sich jetzt in 1er-Schritten einstellen – und hat ein paar versteckte Überraschungen
+
 ## 1.16.0
 - Spracherkennung wählbar: Google, „lokal klein“ oder „lokal genau“ – lokal verlässt nichts den PC; „PC messen“ schlägt die passende Stufe vor
 - Folgefragen ohne Aktivierungswort: Nach einer Rückfrage hört Jarvis ein paar Sekunden weiter zu

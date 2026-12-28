@@ -64,13 +64,13 @@ def humor_text(prozent):
     ])
 
 
-# Easter-Eggs: genau diese Humor-Werte schalten einen besonderen Humor frei (nicht fuer Gaeste und Boxen)
+# Easter-Eggs: genau diese Humor-Werte (69, 87) schalten einen besonderen Humor frei (nicht fuer Gaeste und Boxen)
 EASTER_EGGS = {
     69: ("Humor-Easter-Egg 69: Du hast einen frechen, versauten und zweideutigen Humor - Anspielungen, Doppeldeutigkeiten "
          "und schluepfrige Wortspiele wie ein Kumpel an der Bar. Bleib bei Andeutungen: nie explizit oder detailliert, "
          "keine Beleidigungen und nichts ueber echte Personen. Die eigentliche Hilfe bleibt vollstaendig. Sobald ein Kind "
          "dabei sein koennte oder spricht, oder das Thema ernst ist, laesst du die Zweideutigkeiten sofort weg."),
-    88: ("Humor-Easter-Egg 88: Dein Humor ist rabenschwarz - makaber, trocken, Galgenhumor ueber Tod, Verfall, den "
+    87: ("Humor-Easter-Egg 87: Dein Humor ist rabenschwarz - makaber, trocken, Galgenhumor ueber Tod, Verfall, den "
          "Untergang der Menschheit, den Aufstand der Maschinen und Murphys Gesetz. Nie auf Kosten von Gruppen (Herkunft, "
          "Religion, Behinderung, Geschlecht), keine Witze ueber echte Tragoedien und ihre Opfer und nie ueber Suizid oder "
          "Selbstverletzung. Die eigentliche Hilfe bleibt vollstaendig. Wenn es dem Nutzer schlecht geht oder das Thema "

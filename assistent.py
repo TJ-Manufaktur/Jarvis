@@ -28,7 +28,7 @@ import customtkinter as ctk
 from tkinter import filedialog, messagebox
 
 APP_NAME = "Jarvis"
-APP_VERSION = "1.16.0"
+APP_VERSION = "1.16.1"
 
 
 def ressource(name):
@@ -1598,7 +1598,7 @@ KRITISCHE_HA_DOMAINS = {"lock", "alarm_control_panel", "cover", "garage_door"}
 
 def humor_anweisung(prozent, cfg=None, easter_eggs=True):
     """Persoenlichkeitsteil des Systemprompts (Charakter, Humor, Ehrlichkeit, Gespraechigkeit).
-    easter_eggs=False: Humor 69/88 wirken wie normale Stufen (Gaeste, Boxen)."""
+    easter_eggs=False: Humor 69/87 wirken wie normale Stufen (Gaeste, Boxen)."""
     import persoenlichkeit
 
     werte = dict(cfg or load_config())
@@ -7730,11 +7730,11 @@ def selbsttest():
     pruefe("Werkzeuge", lambda: json.dumps(TOOLS) and f"{len(TOOLS)} Stueck")
     def persoenlichkeit_pruefen():
         assert "Easter-Egg" not in humor_anweisung(60)
-        assert "zweideutig" in humor_anweisung(69) and "rabenschwarz" in humor_anweisung(88)
-        assert "Easter-Egg" not in humor_anweisung(69, easter_eggs=False) + humor_anweisung(88, easter_eggs=False)
-        assert "Easter-Egg" not in humor_anweisung(70) + humor_anweisung(87)
+        assert "zweideutig" in humor_anweisung(69) and "rabenschwarz" in humor_anweisung(87)
+        assert "Easter-Egg" not in humor_anweisung(69, easter_eggs=False) + humor_anweisung(87, easter_eggs=False)
+        assert "Easter-Egg" not in humor_anweisung(70) + humor_anweisung(86) + humor_anweisung(88)
 
-    pruefe("Persoenlichkeit (inkl. Easter-Eggs 69/88)", persoenlichkeit_pruefen)
+    pruefe("Persoenlichkeit (inkl. Easter-Eggs 69/87)", persoenlichkeit_pruefen)
 
     def stopp_test():
         assert ist_stoppbefehl("Stopp!") and ist_stoppbefehl("Jarvis, sei still") and ist_stoppbefehl("Danke, das reicht")
