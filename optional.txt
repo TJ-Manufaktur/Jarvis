@@ -7,3 +7,4 @@ pystray
 pycaw
 sherpa-onnx
 uiautomation
+kokoro-onnx>=0.4

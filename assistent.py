@@ -81,7 +81,8 @@ DEFAULT_CONFIG = {
     "auto_lernen": True,         # lernt im Hintergrund Fakten ueber dich aus den Gespraechen
     "stimme": "de-DE-FlorianMultilingualNeural",
     "stimmhoehe": "+0Hz",        # Tonhoehe verstellen klingt schnell kuenstlich - besser bei +0Hz lassen
-    "stimmtempo": "+5%",         # minimal schneller wirkt im Gespraech natuerlicher als Vorlesetempo
+    "stimmtempo": "+5%",
+    "aussprache": "1LIVE = Einslaif",  # Aussprache-Woerterbuch: eine Zeile pro Wort "geschrieben = gesprochen"         # minimal schneller wirkt im Gespraech natuerlicher als Vorlesetempo
     "aktivierungswort": True,
     "picovoice_key": "",         # leer = "Hey Jarvis" (openWakeWord), gesetzt = "Jarvis" (Porcupine)
     "eigenes_wort": "",          # eingetipptes Aktivierungswort (z. B. "Hey Max"), leer = Standard
@@ -145,6 +146,8 @@ STIMMEN = {
     "de-DE-KillianNeural": "Killian (Deutsch, klar)",
     "en-GB-RyanNeural": "Ryan (Britisch, Butler-Ton)",
     "en-GB-ThomasNeural": "Thomas (Britisch, sachlich)",
+    "lokal:martin": "Martin (lokal ohne Internet, Beta - 326 MB Download)",
+    "lokal:anna": "Anna (lokal ohne Internet, Beta - 326 MB Download)",
 }
 
 # ---------------------------------------------------------------- Konfiguration
@@ -635,9 +638,21 @@ def sprache_als_pcm(text, cfg, rate=22050):
     import edge_tts
     import miniaudio
 
+    import stimme as sm
+
     text = fuer_sprache_bereinigen(text, englisch=stimme_ist_englisch(cfg.get("stimme")))
     if not text:
         return b""
+    text = sm.aussprache_anwenden(text, sm.woerterbuch_lesen(cfg.get("aussprache", "")))
+    basis = daten_ordner() / "modelle"
+    if sm.ist_lokal(cfg.get("stimme")) and sm.lokal_vorhanden(basis, cfg["stimme"]):
+        try:
+            pcm = b"".join(sm.lokal_teil(t, basis, cfg["stimme"], sm.tempo_aus(cfg)) for t in sm.teile(text))
+            return sm.umrechnen(pcm, sm.LOKAL_RATE, rate)
+        except Exception as e:
+            print(f"Lokale Stimme fuer die Box: {e}")
+    if sm.ist_lokal(cfg.get("stimme")):
+        cfg = dict(cfg, stimme="de-DE-FlorianMultilingualNeural")
     pfad = os.path.join(tempfile.gettempdir(), f"jarvis_box_{int(time.time() * 1000)}_{threading.get_ident()}.mp3")
     try:
         kommunikation = edge_tts.Communicate(text, cfg.get("stimme", "de-DE-ConradNeural"),
@@ -1675,7 +1690,7 @@ class Assistent:
             "Stocken vorlesen kann. Setze Kommas sparsam und nur dort, wo die Grammatik sie wirklich verlangt. Keine Einschuebe, "
             "keine Komma-Ketten und keine Aufzaehlungen mit vielen Kommas - verbinde lieber mit 'und' oder beginne einen neuen "
             "Satz. Keine Abkuerzungen (also 'zum Beispiel' statt 'z. B.'), keine Klammern, keine Gedankenstriche, Zahlen und "
-            "Uhrzeiten so, wie man sie sagt.\n"
+            "Uhrzeiten so, wie man sie sagt, und runde krumme Zahlen ('knapp zwanzig Grad' statt '19,6 Grad').\n"
             "Wenn du eine Rueckfrage stellst, hoerst du automatisch weiter zu und der Nutzer antwortet direkt - fuehre also "
             "ein natuerliches Gespraech. Stell Rueckfragen aber nur, wenn sie wirklich weiterhelfen, und erledige eindeutige "
             "Befehle ohne Nachfrage.\n"
@@ -2745,19 +2760,97 @@ def _gesprochen_bis(text, marken, ms, dauer_ms):
 ERSATZSTIMME_HINWEIS = None   # wird von der App gesetzt, um zu melden, dass die roboterhafte Ersatzstimme laeuft
 
 
+def _satzweise_sprechen(text, cfg, hud, zustand, marken, sm):
+    """Erzeugt die Teile im Hintergrund (hoechstens zwei voraus) und spielt sie nacheinander ab."""
+    import audiogeraete
+
+    basis = daten_ordner() / "modelle"
+    eintraege = sm.woerterbuch_lesen(cfg.get("aussprache", ""))
+    stimme = cfg.get("stimme", "")
+    lokal = {"an": sm.ist_lokal(stimme) and sm.lokal_vorhanden(basis, stimme)}
+    teile = sm.teile(text)
+    warteschlange = queue.Queue(maxsize=2)
+
+    def erzeugen():
+        try:
+            for teil in teile:
+                if SPRACH_STOPP.is_set():
+                    break
+                gesprochen = sm.aussprache_anwenden(teil, eintraege)
+                if lokal["an"]:
+                    try:
+                        warteschlange.put(("pcm", teil, sm.lokal_teil(gesprochen, basis, stimme, sm.tempo_aus(cfg)), None))
+                        continue
+                    except Exception as e:
+                        print(f"Lokale Stimme: {e} - nehme die Microsoft-Stimme")
+                        lokal["an"] = False
+                edge_cfg = cfg if not sm.ist_lokal(stimme) else dict(cfg, stimme="de-DE-FlorianMultilingualNeural")
+                pfad, roh = sm.edge_teil(gesprochen, edge_cfg)
+                warteschlange.put(("mp3", teil, pfad, roh))
+        except Exception as e:
+            warteschlange.put(("fehler", e, None, None))
+        finally:
+            warteschlange.put(None)
+
+    threading.Thread(target=erzeugen, daemon=True).start()
+    pos = 0
+    while True:
+        eintrag = warteschlange.get()
+        if eintrag is None:
+            break
+        art, teil, daten, roh = eintrag
+        if art == "fehler":
+            raise teil
+        c = text.find(teil, pos)
+        c = pos if c < 0 else c
+        pos = c + len(teil)
+        if SPRACH_STOPP.is_set():
+            if art == "mp3":
+                try:
+                    os.remove(daten)
+                except OSError:
+                    pass
+            continue
+
+        def startet(laenge_ms, c=c, teil=teil, roh=roh):
+            jetzt = time.time()
+            if zustand["start"] is None:
+                zustand["start"] = jetzt
+            versatz = (jetzt - zustand["start"]) * 1000
+            neue = _marken_zuordnen(teil, roh) if roh else sm.marken_schaetzen(teil, laenge_ms)
+            for m in neue:
+                marken.append([round(m[0] + versatz), m[1], m[2] + c, m[3] + c])
+            zustand["dauer"] = versatz + laenge_ms
+            if hud:
+                hud_setzen(zustand="spricht", antwort=text, marken=list(marken), sprech_dauer=zustand["dauer"],
+                           sprech_start=zustand["start"], tempo_ms=62)
+
+        geraet = ausgabe_geraet()
+        if art == "pcm":
+            audiogeraete.pcm_abspielen(daten, sm.LOKAL_RATE, 1, geraet, SPRACH_STOPP, startet)
+        else:
+            try:
+                if geraet:
+                    audiogeraete.mp3_abspielen(daten, geraet, stopp=SPRACH_STOPP, beim_start=startet)
+                else:
+                    mp3_abspielen(daten, beim_start=startet)
+            finally:
+                try:
+                    os.remove(daten)
+                except OSError:
+                    pass
+
+
 def vorlesen(text, cfg, hud=False):
-    """Liest vor. Mit hud=True erscheint der Text auf dem Wallpaper Wort fuer Wort genau im Takt der Stimme."""
+    """Liest vor - satzweise: der erste Satz klingt schon, waehrend die naechsten noch erzeugt werden.
+    Mit hud=True erscheint der Text auf dem Wallpaper Wort fuer Wort im Takt der Stimme."""
+    import stimme as stimmmodul
+
     text = fuer_sprache_bereinigen(text, englisch=stimme_ist_englisch(cfg.get("stimme")))
     if not text:
         return
     zustand = {"start": None, "dauer": 0}
     marken = []
-
-    def ton_startet(laenge_ms):
-        zustand["start"], zustand["dauer"] = time.time(), laenge_ms
-        if hud:
-            hud_setzen(zustand="spricht", antwort=text, marken=marken, sprech_dauer=laenge_ms,
-                       sprech_start=zustand["start"], tempo_ms=62)
 
     def ton_endet():
         if not hud:
@@ -2771,43 +2864,11 @@ def vorlesen(text, cfg, hud=False):
             hud_setzen(antwort=text, marken=[], sprech_start=None)
 
     try:
-        import edge_tts
-
-        pfad = os.path.join(tempfile.gettempdir(), f"ki_assistent_{int(time.time() * 1000)}.mp3")
-        optionen = dict(rate=cfg.get("stimmtempo", "+0%"), pitch=cfg.get("stimmhoehe", "-6Hz"))
-        try:
-            kommunikation = edge_tts.Communicate(text, cfg.get("stimme", "de-DE-ConradNeural"), boundary="WordBoundary", **optionen)
-        except TypeError:   # aeltere edge-tts-Versionen liefern Wortgrenzen ohnehin
-            kommunikation = edge_tts.Communicate(text, cfg.get("stimme", "de-DE-ConradNeural"), **optionen)
-        roh = []
-
-        async def holen():
-            with open(pfad, "wb") as datei:
-                async for teil in kommunikation.stream():
-                    if teil["type"] == "audio":
-                        datei.write(teil["data"])
-                    elif teil["type"] == "WordBoundary":
-                        roh.append((teil.get("offset", 0), teil.get("duration", 0), teil.get("text", "")))
-
-        asyncio.run(holen())
-        marken.extend(_marken_zuordnen(text, roh))
-        try:
-            if not SPRACH_STOPP.is_set():
-                geraet = ausgabe_geraet()
-                if geraet:
-                    import audiogeraete
-
-                    audiogeraete.mp3_abspielen(pfad, geraet, stopp=SPRACH_STOPP, beim_start=ton_startet)
-                else:
-                    mp3_abspielen(pfad, beim_start=ton_startet)
-        finally:
-            ton_endet()
-        try:
-            os.remove(pfad)
-        except OSError:
-            pass
+        _satzweise_sprechen(text, cfg, hud, zustand, marken, stimmmodul)
+        ton_endet()
     except Exception as fehler:
         if zustand["start"]:
+            ton_endet()
             return   # Ton lief schon - kein zweites Mal mit der Ersatzstimme
         print(f"Online-Stimme nicht verfuegbar, nutze Windows-Ersatzstimme: {fehler}")
         traceback.print_exc()
@@ -3200,6 +3261,9 @@ class App(ctk.CTk):
         import spracherkennung
 
         spracherkennung.vorladen(daten_ordner() / "modelle", load_config().get("stt_stufe", "google"))
+        import stimme as stimmmodul
+
+        stimmmodul.lokal_vorladen(daten_ordner() / "modelle", load_config().get("stimme"))
         self.after(1500, self._einrichtung_pruefen)
         threading.Thread(target=self.boxen_starten, daemon=True).start()
         if profile().erkennung_moeglich and cfg.get("stimmerkennung", True):
@@ -5654,6 +5718,17 @@ class EinstellungsFenster(ctk.CTkToplevel):
         feld("sprechpause", "Sprechpause in Sekunden, bis die Aufnahme endet (Standard 1.4, bei Abbruechen 2.0)")
         feld("stimmhoehe", "Stimmhoehe (z. B. -6Hz = etwas tiefer, +0Hz = normal)")
         feld("stimmtempo", "Sprechtempo (z. B. -5% langsamer, +10% schneller)")
+        ctk.CTkLabel(rahmen, text="Lokale Stimmen (Beta) laufen ohne Internet und ohne Grafikkarte. Die Stimme wird beim "
+                                  "Speichern einmalig geladen. Ist der PC zu langsam oder fehlt etwas, spricht Jarvis mit "
+                                  "Florian weiter.", text_color="gray", anchor="w", justify="left", wraplength=480
+                     ).pack(fill="x", padx=8, pady=(6, 0))
+        ctk.CTkLabel(rahmen, text="Aussprache", font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=8, pady=(16, 0))
+        ctk.CTkLabel(rahmen, text="Woerter, die Jarvis falsch ausspricht - eine Zeile pro Wort: geschrieben = gesprochen "
+                                  "(z. B. 1LIVE = Einslaif, WDR = We De Er).", text_color="gray", anchor="w",
+                     justify="left", wraplength=480).pack(fill="x", padx=8)
+        self.aussprache_feld = ctk.CTkTextbox(rahmen, height=80)
+        self.aussprache_feld.insert("1.0", cfg.get("aussprache", ""))
+        self.aussprache_feld.pack(fill="x", padx=8, pady=(4, 0))
 
         self.stt_bereich(rahmen, cfg)
         ctk.CTkLabel(rahmen, text="Mikrofon", font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=8, pady=(16, 0))
@@ -6408,6 +6483,8 @@ class EinstellungsFenster(ctk.CTkToplevel):
             cfg[k] = int(round(r.get()))
         cfg["eigene_persoenlichkeit"] = self.eigen_feld.get("1.0", "end").strip()
         cfg["routinen"] = self.routinen_feld.get("1.0", "end").strip()
+        if hasattr(self, "aussprache_feld"):
+            cfg["aussprache"] = self.aussprache_feld.get("1.0", "end").strip()[:4000]
         cfg["radio_favoriten"] = self.favoriten_feld.get("1.0", "end").strip()
         cfg["bundesland"] = next((k for k, v in self.bundeslaender.items() if v == self.bundesland_var.get()), "")
         try:
@@ -6584,6 +6661,13 @@ class EinstellungsFenster(ctk.CTkToplevel):
                 self.postfach_uebernehmen()
             except Exception as e:
                 print(f"Postfach speichern: {e}")
+        import stimme as stimmmodul
+
+        if stimmmodul.ist_lokal(cfg.get("stimme")) and alt.get("stimme") != cfg.get("stimme"):
+            if stimmmodul.lokal_vorhanden(daten_ordner() / "modelle", cfg["stimme"]):
+                stimmmodul.lokal_vorladen(daten_ordner() / "modelle", cfg["stimme"])
+            else:
+                stimme_laden_im_hintergrund(self.master, cfg["stimme"])
         if alt.get("stt_stufe") != cfg.get("stt_stufe") and cfg.get("stt_stufe") != "google":
             import spracherkennung
 
@@ -6881,6 +6965,29 @@ class Einrichtung(ctk.CTkToplevel):
         self._uebernehmen()
         anrede = self.cfg.get("anrede") or "Sir"
         threading.Thread(target=vorlesen, args=(f"Hallo {anrede}. Ich bin bereit.", load_config()), daemon=True).start()
+
+
+def stimme_laden_im_hintergrund(app, stimme):
+    """Lokale Stimme laden und messen; bis sie da ist (oder wenn der PC zu langsam ist), spricht Florian."""
+    import stimme as sm
+
+    def arbeiten():
+        basis = daten_ordner() / "modelle"
+        try:
+            sm.lokal_laden(basis, stimme, app.status)
+            faktor = sm.lokal_messen(basis, stimme)
+            if faktor > 0.9:
+                app.melden("Jarvis", f"Die lokale Stimme ist geladen, aber dieser PC braucht zu lange dafuer (Faktor {faktor}). "
+                                     "Ich spreche besser weiter mit Florian. Du kannst sie trotzdem in den Einstellungen waehlen.")
+                cfg = load_config()
+                if cfg.get("stimme") == stimme:
+                    cfg["stimme"] = "de-DE-FlorianMultilingualNeural"
+                    config_speichern(cfg)
+            else:
+                app.melden("Jarvis", "Die lokale Stimme ist bereit. Ab jetzt spreche ich ohne Internet.")
+        except Exception as e:
+            app.melden("Jarvis", f"Die lokale Stimme konnte nicht geladen werden ({e}). Bis dahin spreche ich mit Florian.")
+    threading.Thread(target=arbeiten, daemon=True).start()
 
 
 def stt_laden_im_hintergrund(app, stufe):
@@ -7658,7 +7765,7 @@ def selbsttest():
     for modul in ("customtkinter", "requests", "bs4", "PIL", "edge_tts", "speech_recognition", "numpy",
                   "pypdf", "docx", "bedienen", "icalendar", "recurring_ical_events", "kalender", "twitch", "aiohttp",
                   "medien", "schnell", "audiogeraete", "miniaudio", "boxen", "kochen", "pakete", "fehlerbericht",
-                  "spracherkennung", "ablage", "sichern", "waechter", "datenschutz", "teilen", "qrcode"):
+                  "spracherkennung", "ablage", "sichern", "waechter", "datenschutz", "teilen", "qrcode", "stimme"):
         pruefe(f"Modul {modul}", lambda m=modul: importlib.import_module(m) and None)
     for modul in ("pyaudio", "openwakeword", "pvporcupine", "psutil", "pystray", "pyttsx3", "onnxruntime", "sherpa_onnx",
                   "uiautomation"):
@@ -8001,7 +8108,7 @@ def selbsttest():
         assert "Florian" in STIMMEN[DEFAULT_CONFIG["stimme"]]
         # weniger unnoetige Pausen: kein Komma vor "und"/"oder", kurze Klammern ohne Kommas, Gedankenstrich -> Komma
         t = fuer_sprache_bereinigen("Das Licht ist an, und die Heizung laeuft (im Bad). Fertig – das Teil liegt bereit.")
-        assert t == "Das Licht ist an und die Heizung laeuft im Bad. Fertig, das Teil liegt bereit.", t
+        assert t == "Das Licht ist an und die Heizung läuft im Bad. Fertig, das Teil liegt bereit.", t
 
     pruefe("Natuerliche Aussprache (Textaufbereitung)", sprech_test)
 
@@ -8152,6 +8259,21 @@ def selbsttest():
         return "Ablageorte, Listen teilen (QR), Sichern, Waechter, Datenschutz, Spracherkennung (Stufen), fruehere Versionen"
 
     pruefe("Spracherkennung, Sichern, Waechter, Datenschutz, Ablage", extras_pruefen)
+
+    def stimme_pruefen():
+        import stimme_test
+        import stimme as sm
+
+        assert stimme_test.pruefen()
+        assert all(k in STIMMEN for k in sm.LOKALE_STIMMEN) and "aussprache" in DEFAULT_CONFIG
+        try:
+            import kokoro_onnx  # noqa: F401
+            lokal = "lokale Stimme moeglich"
+        except Exception:
+            lokal = "lokale Stimme nicht verfuegbar (Florian bleibt)"
+        return f"Satzweise Ausgabe, Aussprache-Woerterbuch, {lokal}"
+
+    pruefe("Stimme (satzweise, Aussprache, lokal)", stimme_pruefen)
 
     def kalender_pruefen():
         import kalender_test
