@@ -28,7 +28,7 @@ import customtkinter as ctk
 from tkinter import filedialog, messagebox
 
 APP_NAME = "Jarvis"
-APP_VERSION = "1.17.0-beta.1"
+APP_VERSION = "1.16.0"
 
 
 def ressource(name):
@@ -146,8 +146,6 @@ STIMMEN = {
     "de-DE-KillianNeural": "Killian (Deutsch, klar)",
     "en-GB-RyanNeural": "Ryan (Britisch, Butler-Ton)",
     "en-GB-ThomasNeural": "Thomas (Britisch, sachlich)",
-    "lokal:martin": "Martin (lokal ohne Internet, Beta - 326 MB Download)",
-    "lokal:anna": "Anna (lokal ohne Internet, Beta - 326 MB Download)",
 }
 
 # ---------------------------------------------------------------- Konfiguration
@@ -644,15 +642,6 @@ def sprache_als_pcm(text, cfg, rate=22050):
     if not text:
         return b""
     text = sm.aussprache_anwenden(text, sm.woerterbuch_lesen(cfg.get("aussprache", "")))
-    basis = daten_ordner() / "modelle"
-    if sm.ist_lokal(cfg.get("stimme")) and sm.lokal_vorhanden(basis, cfg["stimme"]):
-        try:
-            pcm = b"".join(sm.lokal_teil(t, basis, cfg["stimme"], sm.tempo_aus(cfg)) for t in sm.teile(text))
-            return sm.umrechnen(pcm, sm.LOKAL_RATE, rate)
-        except Exception as e:
-            print(f"Lokale Stimme fuer die Box: {e}")
-    if sm.ist_lokal(cfg.get("stimme")):
-        cfg = dict(cfg, stimme="de-DE-FlorianMultilingualNeural")
     pfad = os.path.join(tempfile.gettempdir(), f"jarvis_box_{int(time.time() * 1000)}_{threading.get_ident()}.mp3")
     try:
         kommunikation = edge_tts.Communicate(text, cfg.get("stimme", "de-DE-ConradNeural"),
@@ -2761,13 +2750,10 @@ ERSATZSTIMME_HINWEIS = None   # wird von der App gesetzt, um zu melden, dass die
 
 
 def _satzweise_sprechen(text, cfg, hud, zustand, marken, sm):
-    """Erzeugt die Teile im Hintergrund (hoechstens zwei voraus) und spielt sie nacheinander ab."""
+    """Erzeugt die Teile im Hintergrund (hoechstens zwei voraus) und spielt sie nacheinander ab (Microsoft-Stimme)."""
     import audiogeraete
 
-    basis = daten_ordner() / "modelle"
     eintraege = sm.woerterbuch_lesen(cfg.get("aussprache", ""))
-    stimme = cfg.get("stimme", "")
-    lokal = {"an": sm.ist_lokal(stimme) and sm.lokal_vorhanden(basis, stimme)}
     teile = sm.teile(text)
     warteschlange = queue.Queue(maxsize=2)
 
@@ -2776,16 +2762,7 @@ def _satzweise_sprechen(text, cfg, hud, zustand, marken, sm):
             for teil in teile:
                 if SPRACH_STOPP.is_set():
                     break
-                gesprochen = sm.aussprache_anwenden(teil, eintraege)
-                if lokal["an"]:
-                    try:
-                        warteschlange.put(("pcm", teil, sm.lokal_teil(gesprochen, basis, stimme, sm.tempo_aus(cfg)), None))
-                        continue
-                    except Exception as e:
-                        print(f"Lokale Stimme: {e} - nehme die Microsoft-Stimme")
-                        lokal["an"] = False
-                edge_cfg = cfg if not sm.ist_lokal(stimme) else dict(cfg, stimme="de-DE-FlorianMultilingualNeural")
-                pfad, roh = sm.edge_teil(gesprochen, edge_cfg)
+                pfad, roh = sm.edge_teil(sm.aussprache_anwenden(teil, eintraege), cfg)
                 warteschlange.put(("mp3", teil, pfad, roh))
         except Exception as e:
             warteschlange.put(("fehler", e, None, None))
@@ -2805,11 +2782,10 @@ def _satzweise_sprechen(text, cfg, hud, zustand, marken, sm):
         c = pos if c < 0 else c
         pos = c + len(teil)
         if SPRACH_STOPP.is_set():
-            if art == "mp3":
-                try:
-                    os.remove(daten)
-                except OSError:
-                    pass
+            try:
+                os.remove(daten)
+            except OSError:
+                pass
             continue
 
         def startet(laenge_ms, c=c, teil=teil, roh=roh):
@@ -2826,19 +2802,16 @@ def _satzweise_sprechen(text, cfg, hud, zustand, marken, sm):
                            sprech_start=zustand["start"], tempo_ms=62)
 
         geraet = ausgabe_geraet()
-        if art == "pcm":
-            audiogeraete.pcm_abspielen(daten, sm.LOKAL_RATE, 1, geraet, SPRACH_STOPP, startet)
-        else:
+        try:
+            if geraet:
+                audiogeraete.mp3_abspielen(daten, geraet, stopp=SPRACH_STOPP, beim_start=startet)
+            else:
+                mp3_abspielen(daten, beim_start=startet)
+        finally:
             try:
-                if geraet:
-                    audiogeraete.mp3_abspielen(daten, geraet, stopp=SPRACH_STOPP, beim_start=startet)
-                else:
-                    mp3_abspielen(daten, beim_start=startet)
-            finally:
-                try:
-                    os.remove(daten)
-                except OSError:
-                    pass
+                os.remove(daten)
+            except OSError:
+                pass
 
 
 def vorlesen(text, cfg, hud=False):
@@ -3261,9 +3234,6 @@ class App(ctk.CTk):
         import spracherkennung
 
         spracherkennung.vorladen(daten_ordner() / "modelle", load_config().get("stt_stufe", "google"))
-        import stimme as stimmmodul
-
-        stimmmodul.lokal_vorladen(daten_ordner() / "modelle", load_config().get("stimme"))
         self.after(1500, self._einrichtung_pruefen)
         threading.Thread(target=self.boxen_starten, daemon=True).start()
         if profile().erkennung_moeglich and cfg.get("stimmerkennung", True):
@@ -5718,10 +5688,6 @@ class EinstellungsFenster(ctk.CTkToplevel):
         feld("sprechpause", "Sprechpause in Sekunden, bis die Aufnahme endet (Standard 1.4, bei Abbruechen 2.0)")
         feld("stimmhoehe", "Stimmhoehe (z. B. -6Hz = etwas tiefer, +0Hz = normal)")
         feld("stimmtempo", "Sprechtempo (z. B. -5% langsamer, +10% schneller)")
-        ctk.CTkLabel(rahmen, text="Lokale Stimmen (Beta) laufen ohne Internet und ohne Grafikkarte. Die Stimme wird beim "
-                                  "Speichern einmalig geladen. Ist der PC zu langsam oder fehlt etwas, spricht Jarvis mit "
-                                  "Florian weiter.", text_color="gray", anchor="w", justify="left", wraplength=480
-                     ).pack(fill="x", padx=8, pady=(6, 0))
         ctk.CTkLabel(rahmen, text="Aussprache", font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=8, pady=(16, 0))
         ctk.CTkLabel(rahmen, text="Woerter, die Jarvis falsch ausspricht - eine Zeile pro Wort: geschrieben = gesprochen "
                                   "(z. B. 1LIVE = Einslaif, WDR = We De Er).", text_color="gray", anchor="w",
@@ -6661,13 +6627,6 @@ class EinstellungsFenster(ctk.CTkToplevel):
                 self.postfach_uebernehmen()
             except Exception as e:
                 print(f"Postfach speichern: {e}")
-        import stimme as stimmmodul
-
-        if stimmmodul.ist_lokal(cfg.get("stimme")) and alt.get("stimme") != cfg.get("stimme"):
-            if stimmmodul.lokal_vorhanden(daten_ordner() / "modelle", cfg["stimme"]):
-                stimmmodul.lokal_vorladen(daten_ordner() / "modelle", cfg["stimme"])
-            else:
-                stimme_laden_im_hintergrund(self.master, cfg["stimme"])
         if alt.get("stt_stufe") != cfg.get("stt_stufe") and cfg.get("stt_stufe") != "google":
             import spracherkennung
 
@@ -6965,29 +6924,6 @@ class Einrichtung(ctk.CTkToplevel):
         self._uebernehmen()
         anrede = self.cfg.get("anrede") or "Sir"
         threading.Thread(target=vorlesen, args=(f"Hallo {anrede}. Ich bin bereit.", load_config()), daemon=True).start()
-
-
-def stimme_laden_im_hintergrund(app, stimme):
-    """Lokale Stimme laden und messen; bis sie da ist (oder wenn der PC zu langsam ist), spricht Florian."""
-    import stimme as sm
-
-    def arbeiten():
-        basis = daten_ordner() / "modelle"
-        try:
-            sm.lokal_laden(basis, stimme, app.status)
-            faktor = sm.lokal_messen(basis, stimme)
-            if faktor > 0.9:
-                app.melden("Jarvis", f"Die lokale Stimme ist geladen, aber dieser PC braucht zu lange dafuer (Faktor {faktor}). "
-                                     "Ich spreche besser weiter mit Florian. Du kannst sie trotzdem in den Einstellungen waehlen.")
-                cfg = load_config()
-                if cfg.get("stimme") == stimme:
-                    cfg["stimme"] = "de-DE-FlorianMultilingualNeural"
-                    config_speichern(cfg)
-            else:
-                app.melden("Jarvis", "Die lokale Stimme ist bereit. Ab jetzt spreche ich ohne Internet.")
-        except Exception as e:
-            app.melden("Jarvis", f"Die lokale Stimme konnte nicht geladen werden ({e}). Bis dahin spreche ich mit Florian.")
-    threading.Thread(target=arbeiten, daemon=True).start()
 
 
 def stt_laden_im_hintergrund(app, stufe):
@@ -8265,15 +8201,10 @@ def selbsttest():
         import stimme as sm
 
         assert stimme_test.pruefen()
-        assert all(k in STIMMEN for k in sm.LOKALE_STIMMEN) and "aussprache" in DEFAULT_CONFIG
-        try:
-            import kokoro_onnx  # noqa: F401
-            lokal = "lokale Stimme moeglich"
-        except Exception:
-            lokal = "lokale Stimme nicht verfuegbar (Florian bleibt)"
-        return f"Satzweise Ausgabe, Aussprache-Woerterbuch, {lokal}"
+        assert "aussprache" in DEFAULT_CONFIG and sm.teile("Eins. Zwei.") == ["Eins. Zwei."]
+        return "Satzweise Ausgabe, Aussprache-Woerterbuch"
 
-    pruefe("Stimme (satzweise, Aussprache, lokal)", stimme_pruefen)
+    pruefe("Stimme (satzweise, Aussprache)", stimme_pruefen)
 
     def kalender_pruefen():
         import kalender_test
