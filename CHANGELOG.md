@@ -1,5 +1,16 @@
 # Änderungen
 
+## 1.16.0
+- Spracherkennung wählbar: Google, „lokal klein“ oder „lokal genau“ – lokal verlässt nichts den PC; „PC messen“ schlägt die passende Stufe vor
+- Folgefragen ohne Aktivierungswort: Nach einer Rückfrage hört Jarvis ein paar Sekunden weiter zu
+- „Wo habe ich … hingelegt?“ – Ablageorte merken und wiederfinden
+- Einkaufsliste teilen: als QR-Code oder als Nachricht aufs Handy (über Home Assistant)
+- Ersteinrichtung beim ersten Start, Sichern und Wiederherstellen, frühere Version wiederherstellen
+- Selbstheilung: Stürzt Jarvis ab oder hängt, startet er von selbst neu
+- Datenschutz-Übersicht: was lokal liegt und was ins Internet geht
+- Umlaute werden richtig ausgesprochen („läuft“ statt „Lauft“)
+- Neu: Beta-Updates (Einstellungen → System), wer neue Funktionen früher testen möchte
+
 ## 1.15.0
 - Neu: Kochmodus – „Koch mit mir …“, dann „weiter“, „zurück“, „nochmal“, „Welche Zutaten?“, „Wie viel Mehl?“ und „Timer“ für den Schritt
 - Neu: „Wo ist mein Paket?“ – liest die Versandmails der letzten 14 Tage (nur lesen, App-Passwort, Einstellungen → Dienste)
