@@ -1596,12 +1596,14 @@ def alle_werkzeuge():
 KRITISCHE_HA_DOMAINS = {"lock", "alarm_control_panel", "cover", "garage_door"}
 
 
-def humor_anweisung(prozent, cfg=None):
-    """Persoenlichkeitsteil des Systemprompts (Charakter, Humor, Ehrlichkeit, Gespraechigkeit)."""
+def humor_anweisung(prozent, cfg=None, easter_eggs=True):
+    """Persoenlichkeitsteil des Systemprompts (Charakter, Humor, Ehrlichkeit, Gespraechigkeit).
+    easter_eggs=False: Humor 69/88 wirken wie normale Stufen (Gaeste, Boxen)."""
     import persoenlichkeit
 
     werte = dict(cfg or load_config())
     werte["humor"] = prozent
+    werte["_easter_eggs"] = easter_eggs
     return persoenlichkeit.persoenlichkeit_anweisung(werte)
 
 
@@ -1683,7 +1685,8 @@ class Assistent:
             "Wenn du eine Rueckfrage stellst, hoerst du automatisch weiter zu und der Nutzer antwortet direkt - fuehre also "
             "ein natuerliches Gespraech. Stell Rueckfragen aber nur, wenn sie wirklich weiterhelfen, und erledige eindeutige "
             "Befehle ohne Nachfrage.\n"
-            + humor_anweisung(int(cfg.get("humor", 60)), cfg) + "\n\n"
+            + humor_anweisung(int(cfg.get("humor", 60)), cfg,
+                              easter_eggs=not self.nur_haus and p.aktiv != stimmprofile.GAST) + "\n\n"
             "## PC bedienen\nDu kannst den PC bedienen wie der Nutzer selbst (ohne Adminrechte): Fenster anordnen, Programme ueber "
             "bedienelemente steuern, Maus, Tastatur, PowerShell-Befehle und Dateien. Vorgehen: Fenster fokussieren, mit "
             "bedienelemente 'auflisten' (oder bildschirm_ansehen) schauen, handeln, dann das Ergebnis pruefen. Tastenkuerzel sind "
@@ -3194,7 +3197,7 @@ class App(ctk.CTk):
         ctk.CTkButton(humor, text="Gedaechtnis", width=105, command=self.gedaechtnis_zeigen,
                       fg_color="#0b3a4a", hover_color="#145b73").pack(side="right", padx=(10, 0))
         ctk.CTkLabel(humor, text="Humor").pack(side="left", padx=(2, 8))
-        self.humor_regler = ctk.CTkSlider(humor, from_=0, to=100, number_of_steps=20, command=self.humor_geaendert)
+        self.humor_regler = ctk.CTkSlider(humor, from_=0, to=100, number_of_steps=100, command=self.humor_geaendert)
         self.humor_regler.set(int(cfg.get("humor", 60)))
         self.humor_regler.pack(side="left", fill="x", expand=True)
         self.humor_wert = ctk.CTkLabel(humor, text=f"{int(cfg.get('humor', 60))} %", width=50)
@@ -7725,7 +7728,13 @@ def selbsttest():
 
     pruefe("HUD-Schnittstelle", server_test)
     pruefe("Werkzeuge", lambda: json.dumps(TOOLS) and f"{len(TOOLS)} Stueck")
-    pruefe("Persoenlichkeit", lambda: humor_anweisung(60) and None)
+    def persoenlichkeit_pruefen():
+        assert "Easter-Egg" not in humor_anweisung(60)
+        assert "zweideutig" in humor_anweisung(69) and "rabenschwarz" in humor_anweisung(88)
+        assert "Easter-Egg" not in humor_anweisung(69, easter_eggs=False) + humor_anweisung(88, easter_eggs=False)
+        assert "Easter-Egg" not in humor_anweisung(70) + humor_anweisung(87)
+
+    pruefe("Persoenlichkeit (inkl. Easter-Eggs 69/88)", persoenlichkeit_pruefen)
 
     def stopp_test():
         assert ist_stoppbefehl("Stopp!") and ist_stoppbefehl("Jarvis, sei still") and ist_stoppbefehl("Danke, das reicht")
