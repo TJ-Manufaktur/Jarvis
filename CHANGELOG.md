@@ -1,5 +1,15 @@
 # Änderungen
 
+## 1.14.0
+- Neu: Internetradio ohne Konto – „Spiel 1LIVE im Radio“, „Spiel Radio“, „Was läuft gerade?“, eigene Lieblingssender in den Einstellungen
+- Neu: Podcasts – „Spiel den Podcast …“ spielt die neueste Folge
+- Neu: Einschlafgeräusche (Regen, Meer, Rauschen) und Sleep-Timer – „Spiel Regen für 30 Minuten“, „Mach in 20 Minuten aus“
+- Timer mit Namen: „Ofentimer 20 Minuten“, „Wie lange noch beim Ofen?“, „Nudeltimer aus“
+- Schnelle Antworten ohne KI: Rechnen, Umrechnen, Währungen, Uhrzeit in anderen Städten, Datum, Kalenderwoche und Feiertage im eigenen Bundesland
+- Neu: Routinen – ein Satz startet mehrere Befehle (z. B. „Gute Nacht“), pro Profil, anlegen im Reiter „Alltag“ oder per Sprache
+- Mikrofon und Ausgabegerät wählbar (Einstellungen → Sprache), mit „Ausgabe testen“
+- Alles Persönliche (Routinen, Sender, Bundesland) bleibt nur auf deinem PC
+
 ## 1.13.0
 - Neu: eigenes Aktivierungswort ohne Training (Einstellungen → Sprache): einfach eintippen, z. B. „Hey Max“ oder „Computer“. Läuft komplett lokal
 - „Wort testen und Empfindlichkeit einstellen“: das Wort dreimal sagen, dann kurz normal reden – Jarvis stellt die Empfindlichkeit selbst ein und warnt vor Fehlauslösern
