@@ -93,6 +93,12 @@ DEFAULT_CONFIG = {
     "chatgpt_hintergrund": False,
     "befehle_ohne_rueckfrage": False,   # PowerShell-Befehle ohne Bestaetigung ausfuehren (nicht empfohlen)  # ChatGPT-Abo auch im Hintergrund nutzen (Lernen) - nur mit Zustimmung (OpenAI-Regel)      # an der Stimme erkennen, wer spricht (wenn Stimmprofile angelernt sind)
     "wetter_ort": "",            # Ort fuer Wetter und Briefing (pro Profil)
+    "bundesland": "",            # Kuerzel wie BY fuer Feiertage im Bundesland (leer = nur bundesweite)
+    "radio_favoriten": "",       # eigene Sender, eine Zeile pro Sender: Name = Stream-Adresse
+    "radio_letzter": "",         # zuletzt gehoerter Sender ("Spiel Radio")
+    "medien_lautstaerke": 60,    # Radio, Podcasts und Einschlafgeraeusche in Prozent
+    # Routinen (pro Profil, nur lokal): eine Zeile pro Routine "Ausloeser: Schritt; Schritt; ..."
+    "routinen": "Gute Nacht: Welche Wecker habe ich gestellt; Wie wird das Wetter morgen",
     "ha_person": "",             # Home-Assistant-Person fuer die Begruessung beim Heimkommen (pro Profil)
     "pin_hash": "",              # Sprach-PIN fuer Schloss/Alarm (nur als Pruefwert gespeichert)
     "pin_salz": "",
@@ -529,6 +535,73 @@ _DUCKING = {}
 _DUCK_PROGRAMME = ("spotify.exe",)
 
 
+_SPIELER = None
+
+
+def medien_spieler():
+    """Ein gemeinsamer Spieler fuer Radio, Podcasts und Einschlafgeraeusche."""
+    global _SPIELER
+    if _SPIELER is None:
+        import medien
+
+        _SPIELER = medien.Spieler()
+    return _SPIELER
+
+
+def _medien_pids():
+    return _SPIELER.pids() if _SPIELER else set()
+
+
+def routinen_lesen(text):
+    """'Gute Nacht: Licht aus; Wecker pruefen' (eine Zeile pro Routine) -> [(name, [schritte])]."""
+    routinen = []
+    for zeile in (text or "").splitlines():
+        if ":" not in zeile or zeile.strip().startswith("#"):
+            continue
+        name, rest = zeile.split(":", 1)
+        schritte = [x.strip() for x in re.split(r";|\|", rest) if x.strip()][:10]
+        if name.strip() and schritte:
+            routinen.append((name.strip(), schritte))
+    return routinen
+
+
+def routine_finden(text, routinen):
+    t = _befehl_normalisieren(text)
+    for name, schritte in routinen:
+        n = _befehl_normalisieren(name)
+        if n and (t == n or t in (f"routine {n}", f"starte routine {n}", f"starte die routine {n}", f"{n} routine")):
+            return name, schritte
+    return None
+
+
+def routinen_verwalten(aktion, name="", schritte=()):
+    cfg = load_config()
+    routinen = routinen_lesen(cfg.get("routinen", ""))
+    if aktion == "anzeigen":
+        if not routinen:
+            return "Es sind keine Routinen angelegt."
+        return " ".join(f"{n}: {', '.join(sch)}." for n, sch in routinen)
+    name = re.sub(r"[:;|\n]", " ", name or "").strip()[:60]
+    if not name:
+        return "Wie soll die Routine heissen?"
+    gleich = lambda n: _befehl_normalisieren(n) == _befehl_normalisieren(name)
+    if aktion == "loeschen":
+        rest = [(n, sch) for n, sch in routinen if not gleich(n)]
+        if len(rest) == len(routinen):
+            return f"Eine Routine {name} gibt es nicht."
+        routinen = rest
+        satz = f"Routine {name} geloescht."
+    else:
+        schritte = [re.sub(r"[;|\n]", " ", x).strip()[:200] for x in schritte if str(x).strip()][:10]
+        if not schritte:
+            return "Welche Schritte soll die Routine haben?"
+        routinen = [(n, sch) for n, sch in routinen if not gleich(n)] + [(name, schritte)]
+        satz = f"Routine {name} gespeichert. Sag einfach '{name}'."
+    cfg["routinen"] = "\n".join(f"{n}: {'; '.join(sch)}" for n, sch in routinen)
+    config_speichern(cfg)
+    return satz
+
+
 def musik_ducken(faktor=0.2):
     try:
         import comtypes
@@ -539,7 +612,8 @@ def musik_ducken(faktor=0.2):
         except OSError:
             pass
         for sitzung in AudioUtilities.GetAllSessions():
-            if sitzung.Process and sitzung.Process.name().lower() in _DUCK_PROGRAMME:
+            if sitzung.Process and (sitzung.Process.name().lower() in _DUCK_PROGRAMME
+                                    or sitzung.ProcessId in _medien_pids()):
                 lautstaerke = sitzung.SimpleAudioVolume
                 if sitzung.ProcessId not in _DUCKING:
                     _DUCKING[sitzung.ProcessId] = lautstaerke.GetMasterVolume()
@@ -1181,6 +1255,25 @@ TOOLS = [
             "aktion": {"type": "string", "enum": ["start", "stopp"]}, "sprache": {"type": "string"}},
             "required": ["aktion"]}}},
     {"type": "function", "function": {
+        "name": "radio_und_klaenge",
+        "description": "Internetradio (ohne Konto), neueste Podcast-Folge, Einschlafgeraeusche (regen, meer, rauschen, braun, weiss) "
+                       "und Sleep-Timer (alles nach einer Dauer ausschalten). Fuer Radio und Podcasts statt Spotify nutzen.",
+        "parameters": {"type": "object", "properties": {
+            "aktion": {"type": "string", "enum": ["radio", "podcast", "klang", "stopp", "status", "schlaf", "schlaf_aus"]},
+            "name": {"type": "string", "description": "Sendername (radio), Podcastname (podcast) oder Klang (klang)"},
+            "minuten": {"type": "number", "description": "Sleep-Timer bzw. Dauer fuer den Klang"}},
+            "required": ["aktion"]}}},
+    {"type": "function", "function": {
+        "name": "routinen",
+        "description": "Routinen des aktuellen Profils: ein Satz (Ausloeser) startet mehrere Befehle nacheinander, z. B. "
+                       "'Gute Nacht' -> Licht aus; Wecker pruefen. Anzeigen, anlegen (ersetzt gleichnamige) oder loeschen. "
+                       "Schritte sind normale Saetze, wie man sie zu Jarvis sagt.",
+        "parameters": {"type": "object", "properties": {
+            "aktion": {"type": "string", "enum": ["anzeigen", "anlegen", "loeschen"]},
+            "name": {"type": "string", "description": "Ausloeser-Satz der Routine"},
+            "schritte": {"type": "array", "items": {"type": "string"}}},
+            "required": ["aktion"]}}},
+    {"type": "function", "function": {
         "name": "spotify_abspielen",
         "description": "Spielt Musik auf Spotify ab (startet die Spotify-App bei Bedarf). Nutzen bei 'Spiel ...', 'Mach Musik von ... an', "
                        "'Ich will ... hoeren'. art: titel (ein Song), kuenstler, album, playlist (oeffentliche), eigene_playlist "
@@ -1629,6 +1722,24 @@ class Assistent:
                 return ui.briefing_daten(args.get("art") or "morgen")
             if name == "dolmetscher":
                 return ui.dolmetscher_setzen(args.get("sprache") if args.get("aktion") == "start" else None)
+            if name == "radio_und_klaenge":
+                aktion, wert = args.get("aktion", "status"), (args.get("name") or "").strip()
+                minuten = args.get("minuten")
+                if aktion == "klang":
+                    import medien
+
+                    art = next((a for muster, a in medien._KLANG_WORTE if re.fullmatch(muster, medien._norm(wert) or "rauschen")),
+                               wert if wert in medien.KLAENGE else "rauschen")
+                    daten = {"art": art, "sekunden": float(minuten) * 60 if minuten else None}
+                elif aktion == "schlaf":
+                    daten = {"sekunden": float(minuten or 30) * 60}
+                else:
+                    daten = {"sender": wert or None, "name": wert}
+                if aktion == "podcast" and not wert:
+                    return "Welchen Podcast denn?"
+                return ui.medien_ausfuehren(aktion, daten) or "Okay."
+            if name == "routinen":
+                return routinen_verwalten(args.get("aktion", "anzeigen"), args.get("name", ""), args.get("schritte") or [])
         except (ValueError, requests.exceptions.RequestException) as e:
             return f"Das hat nicht geklappt: {e}"
         return f"Unbekanntes Werkzeug: {name}"
@@ -3297,9 +3408,17 @@ class App(ctk.CTk):
                                               wiederholen=daten.get("wiederholen"), profil=p.aktiv)
                 return satz
             if aktion == "loeschen":
-                n = self.planer.loeschen(art=daten.get("art"), alle=daten.get("alle", False))
+                stichwort = daten.get("stichwort")
+                n = self.planer.loeschen(art=daten.get("art"), alle=daten.get("alle", False), stichwort=stichwort)
                 art = {"timer": "Timer", "wecker": "Wecker"}.get(daten.get("art"), "Eintrag")
+                if stichwort:
+                    return f"{stichwort.title()}-Timer geloescht." if n else f"Einen Timer fuer {stichwort.title()} gibt es nicht."
                 return f"{art} geloescht." if n else f"Es ist kein {art} gestellt."
+            if aktion == "status" and daten.get("stichwort"):
+                zeilen = self.planer.liste("timer", stichwort=daten["stichwort"])
+                if not zeilen:
+                    return None          # kein passender Timer: dann war es keine Timerfrage
+                return " ".join(re.sub(r"^\[\w+\] ", "", z) + "." for z in zeilen[:3])
             if aktion == "status":
                 zeilen = self.planer.liste(daten.get("art"))
                 art = {"timer": "Timer", "wecker": "Wecker", "erinnerung": "Erinnerung"}.get(daten.get("art"), "Eintrag")
@@ -3710,59 +3829,188 @@ class App(ctk.CTk):
         self.status("Denke nach ...")
         threading.Thread(target=self._arbeiten, args=(text, bild, anhang), daemon=True).start()
 
+    def _ki_fragen(self, text, bild=False, anhang=None):
+        import stimmprofile
+
+        bild_b64 = screenshot_base64() if bild else None
+        p = profile()
+        text_ki = f"[{p.name()}] {text}" if (p.mehrere or p.aktiv == stimmprofile.GAST) else text
+        antwort = self.assistent.frage(text_ki, bild_b64, anhang[1] if anhang else None)
+        if not antwort.startswith("Fehler"):
+            self._lernen_vormerken()
+        return antwort
+
+    def _beantworten(self, text, bild, anhang, cfg, in_routine=False):
+        """Lokale Befehle zuerst (ohne KI), sonst die KI. Gibt (antwort, stumm) zurueck."""
+        import alltag
+        import medien
+        import schnell
+        import stimmprofile
+
+        einfach = not (bild or anhang)
+        if einfach and not in_routine:
+            routine = routine_finden(text, routinen_lesen(cfg.get("routinen", "")))
+            if routine:
+                return self.routine_ausfuehren(*routine), False
+        medienbefehl = medien.lokaler_befehl(text) if einfach else None
+        if medienbefehl and medienbefehl[1].get("allgemein") and not medien_spieler().spielt():
+            medienbefehl = None    # "Stopp" ohne laufendes Radio: Spotify/Timer wie bisher
+        if medienbefehl:
+            antwort = self.medien_ausfuehren(*medienbefehl)
+            return antwort, medienbefehl[0] == "stopp" and not in_routine
+        profilname = stimmprofile.profil_befehl(text) if einfach else None
+        zeitbefehl = alltag.lokaler_befehl(text) if einfach and not profilname else None
+        if einfach and self.dolmetscher is not None and re.search(r"^(dolmetscher|uebersetzungsmodus|übersetzungsmodus) (aus|beenden)$",
+                                                               text.strip().lower().rstrip(".!")):
+            zeitbefehl = ("dolmetscher_aus", {})
+        befehl = None if (bild or anhang or profilname or zeitbefehl) else lokaler_befehl(text)
+        musik = None
+        if not befehl and einfach and not profilname and not zeitbefehl and spotify_verbunden():
+            import spotify
+
+            musik = spotify.lokaler_befehl(text)
+        stumm = False
+        if profilname:
+            antwort = self._profil_befehl(profilname)
+        elif zeitbefehl:
+            antwort = (self.dolmetscher_setzen(None) if zeitbefehl[0] == "dolmetscher_aus"
+                       else self._alltag_befehl(*zeitbefehl))
+            if antwort is None and zeitbefehl[1].get("stichwort"):
+                return self._ki_fragen(text), False      # "Wie lange dauert der Film noch?" ist keine Timerfrage
+            antwort = antwort or "Okay."
+            stumm = zeitbefehl[0] == "loeschen" and not in_routine
+        elif musik:
+            aktion, wert = musik
+            if aktion == "spielen":
+                wert = (wert[0], wert[1], None)
+            antwort = self.spotify_ausfuehren(aktion, wert)
+            # Steuerbefehle wie bei Alexa ohne Ansage; nur "Spiel ..." und "Was laeuft" werden gesagt
+            stumm = aktion not in ("spielen", "status") and not antwort.startswith("Fehler") and not in_routine
+        elif befehl in ("update", "pruefen") and not in_routine:
+            antwort = self.update_per_befehl(nur_pruefen=(befehl == "pruefen"))
+        elif befehl in ("gespraech_an", "gespraech_aus"):
+            neu = load_config()
+            neu["gespraechsmodus"] = befehl == "gespraech_an"
+            config_speichern(neu)
+            antwort = ("Gespraechsmodus an. Ich hoere nach jeder Antwort kurz weiter zu, du musst mich nicht jedes Mal rufen."
+                       if neu["gespraechsmodus"] else
+                       "Gespraechsmodus aus. Nach Rueckfragen hoere ich trotzdem weiter zu.")
+        elif befehl == "neustart" and not in_routine:
+            self.nach_antwort = self.neustarten
+            antwort = f"Sehr wohl, {cfg.get('anrede', 'Sir')}. Ich starte neu und bin in wenigen Sekunden zurueck."
+        else:
+            schnelle = schnell.antwort(text, cfg.get("bundesland", "")) if einfach else None
+            antwort = schnelle or self._ki_fragen(text, bild, anhang)
+        return antwort, stumm
+
+    # --- Routinen: ein Satz, mehrere Befehle (nur lokal gespeichert, pro Profil)
+    def routine_ausfuehren(self, name, schritte):
+        cfg = load_config()
+        teile = []
+        self.status(f"Routine {name} ...")
+        for schritt in schritte:
+            if SPRACH_STOPP.is_set() and self.unterbrochen:
+                break
+            try:
+                antwort, _ = self._beantworten(schritt, False, None, cfg, in_routine=True)
+            except Exception as e:
+                antwort = f"Schritt '{schritt}' ging nicht: {e}"
+            antwort = (antwort or "").strip()
+            if antwort and antwort not in ("Okay.",):
+                teile.append(antwort if antwort.endswith((".", "!", "?")) else antwort + ".")
+        return " ".join(teile) or f"Routine {name} erledigt."
+
+    # --- Radio, Podcasts, Einschlafgeraeusche, Sleep-Timer
+    def medien_ausfuehren(self, aktion, daten=None):
+        import medien
+
+        daten = daten or {}
+        cfg = load_config()
+        spieler = medien_spieler()
+        laut = max(5, min(100, int(cfg.get("medien_lautstaerke", 60) or 60))) / 100
+        try:
+            if aktion == "stopp":
+                war = spieler.stoppen()
+                return f"{war['name']} aus." if war else "Es laeuft gerade nichts."
+            if aktion == "status":
+                was = spieler.was if spieler.spielt() else None
+                if not was:
+                    return "Es laeuft gerade nichts."
+                if was["art"] == "podcast":
+                    return f"Du hoerst {was['name']}, die Folge {was.get('titel', '')}."
+                return f"Gerade laeuft {was['name']}."
+            if aktion == "schlaf_aus":
+                if getattr(self, "_schlaf_timer", None):
+                    self._schlaf_timer.cancel()
+                    self._schlaf_timer = None
+                    return "Sleep-Timer geloescht."
+                return "Es ist kein Sleep-Timer gestellt."
+            if aktion == "schlaf":
+                import alltag
+
+                self.schlaf_timer_stellen(daten["sekunden"])
+                return f"Okay, in {alltag.dauer_sprechen(daten['sekunden'])} mache ich alles aus."
+            if aktion == "klang":
+                art = daten.get("art", "rauschen")
+                self.status("Bereite Einschlafgeraeusch vor ...")
+                pfad = medien.klang_datei(art, daten_ordner() / "klaenge")
+                spieler.abspielen(pfad.as_uri(), {"art": "klang", "name": medien.KLAENGE[art]}, laut * 0.8, schleife=True)
+                if daten.get("sekunden"):
+                    import alltag
+
+                    self.schlaf_timer_stellen(daten["sekunden"])
+                    return f"{medien.KLAENGE[art]} fuer {alltag.dauer_sprechen(daten['sekunden'])}. Gute Nacht."
+                return f"{medien.KLAENGE[art]} laeuft."
+            if aktion == "podcast":
+                self.status(f"Suche Podcast {daten['name']} ...")
+                folge = medien.podcast_suchen(daten["name"])
+                spieler.abspielen(folge["url"], {"art": "podcast", "name": folge["podcast"], "titel": folge["titel"]}, laut)
+                self._spotify_pausieren()
+                return f"Hier ist die neueste Folge von {folge['podcast']}: {folge['titel']}."
+            if aktion == "radio":
+                favoriten = medien.favoriten_lesen(cfg.get("radio_favoriten", ""))
+                name = daten.get("sender") or cfg.get("radio_letzter") or next(iter(favoriten), "") or "1LIVE"
+                self.status(f"Suche Sender {name} ...")
+                sender = medien.sender_suchen(name, favoriten)
+                spieler.abspielen(sender["url"], {"art": "radio", "name": sender["name"]}, laut)
+                self._spotify_pausieren()
+                neu = load_config()
+                neu["radio_letzter"] = sender["name"]
+                config_speichern(neu)
+                return f"Hier ist {sender['name']}."
+        except medien.MedienFehler as e:
+            return str(e)
+        return None
+
+    def _spotify_pausieren(self):
+        """Radio und Spotify gleichzeitig ergibt Durcheinander: Spotify anhalten, wenn es verbunden ist."""
+        if spotify_verbunden():
+            try:
+                self.spotify_ausfuehren("pause")
+            except Exception:
+                pass
+
+    def schlaf_timer_stellen(self, sekunden):
+        if getattr(self, "_schlaf_timer", None):
+            self._schlaf_timer.cancel()
+
+        def ende():
+            self._schlaf_timer = None
+            medien_spieler().stoppen()
+            self._spotify_pausieren()
+            self.status("Sleep-Timer: alles aus. Gute Nacht.")
+
+        self._schlaf_timer = threading.Timer(float(sekunden), ende)
+        self._schlaf_timer.daemon = True
+        self._schlaf_timer.start()
+
     def _arbeiten(self, text, bild, anhang):
         cfg = load_config()
         start = time.time()
         self.nach_antwort = None
         stumm = False
         try:
-            import alltag
-            import stimmprofile
-
-            einfach = not (bild or anhang)
-            profilname = stimmprofile.profil_befehl(text) if einfach else None
-            zeitbefehl = alltag.lokaler_befehl(text) if einfach and not profilname else None
-            if einfach and self.dolmetscher is not None and re.search(r"^(dolmetscher|uebersetzungsmodus|übersetzungsmodus) (aus|beenden)$",
-                                                                   text.strip().lower().rstrip(".!")):
-                zeitbefehl = ("dolmetscher_aus", {})
-            befehl = None if (bild or anhang or profilname or zeitbefehl) else lokaler_befehl(text)
-            musik = None
-            if not befehl and einfach and not profilname and not zeitbefehl and spotify_verbunden():
-                import spotify
-
-                musik = spotify.lokaler_befehl(text)
-            if profilname:
-                antwort = self._profil_befehl(profilname)
-            elif zeitbefehl:
-                antwort = (self.dolmetscher_setzen(None) if zeitbefehl[0] == "dolmetscher_aus"
-                           else self._alltag_befehl(*zeitbefehl)) or "Okay."
-                stumm = zeitbefehl[0] == "loeschen"
-            elif musik:
-                aktion, wert = musik
-                if aktion == "spielen":
-                    wert = (wert[0], wert[1], None)
-                antwort = self.spotify_ausfuehren(aktion, wert)
-                # Steuerbefehle wie bei Alexa ohne Ansage; nur "Spiel ..." und "Was laeuft" werden gesagt
-                stumm = aktion not in ("spielen", "status") and not antwort.startswith("Fehler")
-            elif befehl in ("update", "pruefen"):
-                antwort = self.update_per_befehl(nur_pruefen=(befehl == "pruefen"))
-            elif befehl in ("gespraech_an", "gespraech_aus"):
-                neu = load_config()
-                neu["gespraechsmodus"] = befehl == "gespraech_an"
-                config_speichern(neu)
-                antwort = ("Gespraechsmodus an. Ich hoere nach jeder Antwort kurz weiter zu, du musst mich nicht jedes Mal rufen."
-                           if neu["gespraechsmodus"] else
-                           "Gespraechsmodus aus. Nach Rueckfragen hoere ich trotzdem weiter zu.")
-            elif befehl == "neustart":
-                self.nach_antwort = self.neustarten
-                antwort = f"Sehr wohl, {cfg.get('anrede', 'Sir')}. Ich starte neu und bin in wenigen Sekunden zurueck."
-            else:
-                bild_b64 = screenshot_base64() if bild else None
-                p = profile()
-                text_ki = f"[{p.name()}] {text}" if (p.mehrere or p.aktiv == stimmprofile.GAST) else text
-                antwort = self.assistent.frage(text_ki, bild_b64, anhang[1] if anhang else None)
-                if not antwort.startswith("Fehler"):
-                    self._lernen_vormerken()
+            antwort, stumm = self._beantworten(text, bild, anhang, cfg)
         except Exception as e:
             traceback.print_exc()
             antwort = f"Fehler: {e}"
@@ -4409,6 +4657,7 @@ EINSTELLUNGS_REITER = [
     ("Sprache", "Stimme, Mikrofon, Vorlesen, Gespraech und Aktivierungswort 'Hey Jarvis'."),
     ("Profile", "Wer spricht? Stimmprofile fuer mehrere Personen und die Sprach-PIN."),
     ("Dienste", "Home Assistant (Smart Home) und Spotify."),
+    ("Alltag", "Routinen, Radio-Favoriten, Einschlafgeraeusche und Feiertage. Alles bleibt nur auf diesem PC."),
     ("Desktop", "Live-Wallpaper, PC bedienen und Verhalten beim Start."),
     ("Stream", "OBS-Overlay und Twitch-Chat: Zuschauer fragen Jarvis mit einem Chat-Befehl."),
     ("System", "Updates, Zugangscode und selbst gelernte Skills."),
@@ -4641,6 +4890,35 @@ class EinstellungsFenster(ctk.CTkToplevel):
 
         self.stream_bereich(seiten["Stream"], cfg, feld)
 
+        import schnell
+
+        rahmen = seiten["Alltag"]
+        ctk.CTkLabel(rahmen, text="Routinen", font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=8, pady=(4, 0))
+        ctk.CTkLabel(rahmen, text="Eine Zeile pro Routine: zuerst der Satz, dann ein Doppelpunkt und die Schritte mit Semikolon "
+                                  "getrennt. Beispiel: 'Ich gehe: Licht aus; Heizung auf 17 Grad; Radio aus'. Jedes Profil hat "
+                                  "eigene Routinen. Du kannst sie auch per Sprache anlegen: 'Leg eine Routine Filmabend an ...'.",
+                     text_color="gray", anchor="w", justify="left", wraplength=600).pack(fill="x", padx=8)
+        self.routinen_feld = ctk.CTkTextbox(rahmen, height=110)
+        self.routinen_feld.insert("1.0", cfg.get("routinen", ""))
+        self.routinen_feld.pack(fill="x", padx=8, pady=(4, 0))
+        ctk.CTkLabel(rahmen, text="Radio und Einschlafgeraeusche", font=("Segoe UI", 15, "bold"), anchor="w"
+                     ).pack(fill="x", padx=8, pady=(14, 0))
+        ctk.CTkLabel(rahmen, text="Sag 'Spiel 1LIVE im Radio', 'Spiel den Podcast ...', 'Spiel Regen fuer 30 Minuten' oder "
+                                  "'Mach in 20 Minuten aus'. Sender kommen aus dem freien Verzeichnis radio-browser.info. "
+                                  "Eigene Sender: eine Zeile pro Sender 'Name = Stream-Adresse'.",
+                     text_color="gray", anchor="w", justify="left", wraplength=600).pack(fill="x", padx=8)
+        self.favoriten_feld = ctk.CTkTextbox(rahmen, height=70)
+        self.favoriten_feld.insert("1.0", cfg.get("radio_favoriten", ""))
+        self.favoriten_feld.pack(fill="x", padx=8, pady=(4, 0))
+        feld("medien_lautstaerke", "Lautstaerke fuer Radio, Podcasts und Geraeusche (5 bis 100 Prozent)")
+        ctk.CTkLabel(rahmen, text="Feiertage", font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=8, pady=(14, 0))
+        self.bundeslaender = schnell.BUNDESLAENDER
+        self.bundesland_var = ctk.StringVar(value=self.bundeslaender.get(cfg.get("bundesland", ""), self.bundeslaender[""]))
+        ctk.CTkOptionMenu(rahmen, values=list(self.bundeslaender.values()), variable=self.bundesland_var
+                          ).pack(fill="x", padx=8, pady=(4, 0))
+        ctk.CTkLabel(rahmen, text="Fuer 'Ist morgen ein Feiertag?' und 'Wann ist der naechste Feiertag?'.",
+                     text_color="gray", anchor="w").pack(fill="x", padx=8)
+
         rahmen = seiten["System"]
         ctk.CTkLabel(rahmen, text="Updates", font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=8, pady=(4, 0))
         self.update_var = ctk.BooleanVar(value=bool(cfg.get("auto_update", True)))
@@ -4862,6 +5140,13 @@ class EinstellungsFenster(ctk.CTkToplevel):
         for k, r in self.regler.items():
             cfg[k] = int(round(r.get()))
         cfg["eigene_persoenlichkeit"] = self.eigen_feld.get("1.0", "end").strip()
+        cfg["routinen"] = self.routinen_feld.get("1.0", "end").strip()
+        cfg["radio_favoriten"] = self.favoriten_feld.get("1.0", "end").strip()
+        cfg["bundesland"] = next((k for k, v in self.bundeslaender.items() if v == self.bundesland_var.get()), "")
+        try:
+            cfg["medien_lautstaerke"] = max(5, min(100, int(float(str(cfg.get("medien_lautstaerke") or 60).replace(",", ".")))))
+        except ValueError:
+            cfg["medien_lautstaerke"] = 60
         cfg["auto_lernen"] = bool(self.lernen_var.get())
         cfg["neugierig"] = bool(self.neugier_var.get())
         cfg["im_hintergrund_starten"] = bool(self.hintergrund_var.get())
@@ -5796,7 +6081,8 @@ def selbsttest():
     import importlib
 
     for modul in ("customtkinter", "requests", "bs4", "PIL", "edge_tts", "speech_recognition", "numpy",
-                  "pypdf", "docx", "bedienen", "icalendar", "recurring_ical_events", "kalender", "twitch", "aiohttp"):
+                  "pypdf", "docx", "bedienen", "icalendar", "recurring_ical_events", "kalender", "twitch", "aiohttp",
+                  "medien", "schnell"):
         pruefe(f"Modul {modul}", lambda m=modul: importlib.import_module(m) and None)
     for modul in ("pyaudio", "openwakeword", "pvporcupine", "psutil", "pystray", "pyttsx3", "onnxruntime", "sherpa_onnx",
                   "uiautomation"):
@@ -6215,6 +6501,21 @@ def selbsttest():
                 "briefing", "dolmetscher"} <= namen
 
     pruefe("Timer, Wecker, Wetter, Nachrichten, Listen", alltag_pruefen)
+
+    def medien_pruefen():
+        import medien_test
+
+        assert medien_test.pruefen()
+        namen = {t["function"]["name"] for t in TOOLS}
+        assert {"radio_und_klaenge", "routinen"} <= namen
+        r = routinen_lesen("Gute Nacht: Wecker pruefen; Wetter morgen\n# Notiz: nein\nkaputt\nIch gehe: Radio aus | Licht aus")
+        assert r == [("Gute Nacht", ["Wecker pruefen", "Wetter morgen"]), ("Ich gehe", ["Radio aus", "Licht aus"])], r
+        assert routine_finden("Gute Nacht, Jarvis!", r)[0] == "Gute Nacht"
+        assert routine_finden("Starte die Routine ich gehe", r)[0] == "Ich gehe"
+        assert routine_finden("Gute Nacht und schlaf gut", r) is None
+        return "Radio, Podcasts, Klaenge, Rechnen, Feiertage, Routinen"
+
+    pruefe("Radio, schnelle Antworten, Routinen", medien_pruefen)
 
     def kalender_pruefen():
         import kalender_test

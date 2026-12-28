@@ -77,6 +77,22 @@ def dauer_sprechen(sekunden):
 
 # ================================================================ Timer, Wecker, Erinnerungen
 
+def _stamm(wort):
+    """'Nudeln' ~ 'Nudel', 'Eier' ~ 'Ei': grobe Grundform fuer den Namensvergleich."""
+    w = _norm(wort)
+    for endung in ("en", "er", "n", "e", "s"):
+        if len(w) > 3 and w.endswith(endung):
+            return w[: -len(endung)]
+    return w
+
+
+def _stichwort_passt(stichwort, text):
+    """Passt der Timer-Name? 'Ofen' trifft 'Ofen', 'nudeln' trifft 'Nudel', 'die Pizza' trifft 'Pizza'."""
+    worte = [_stamm(w) for w in _norm(stichwort).split() if w not in ("der", "die", "das", "den", "dem", "fuer", "beim", "bei")]
+    ziel = [_stamm(w) for w in _norm(text).split()]
+    return bool(worte) and all(any(w == z or (len(w) > 3 and (w in z or z in w)) for z in ziel) for w in worte)
+
+
 class Planer:
     """Speichert Timer/Wecker/Erinnerungen in einer Datei und meldet faellige ueber bei_faellig(eintrag)."""
 
@@ -133,10 +149,11 @@ class Planer:
             satz = f"Ich erinnere dich {zeit_sprechen(zeitpunkt, jetzt)}" + (f" an: {eintrag['text']}." if eintrag["text"] else ".")
         return eintrag, satz
 
-    def liste(self, art=None, jetzt=None):
+    def liste(self, art=None, jetzt=None, stichwort=None):
         jetzt = jetzt or dt.datetime.now()
         with self._lock:
-            daten = [e for e in self.eintraege if not art or e["art"] == art]
+            daten = [e for e in self.eintraege if (not art or e["art"] == art)
+                     and (not stichwort or _stichwort_passt(stichwort, e["text"]))]
         daten.sort(key=lambda e: e["zeit"])
         zeilen = []
         for e in daten:
@@ -158,7 +175,7 @@ class Planer:
                 if art and e["art"] != art:
                     return False
                 if stichwort:
-                    return _norm(stichwort) in _norm(e["text"])
+                    return _stichwort_passt(stichwort, e["text"])
                 return True
             if not (alle or art or stichwort or eintrag_id):
                 return 0
@@ -264,6 +281,25 @@ def _original_rest(text, muster):
     return m.group(1).strip(" -") if m else ""
 
 
+_KEIN_TIMERNAME = {"den", "der", "die", "das", "mein", "dein", "einen", "ein", "alle", "sleep", "schlaf", "einschlaf"}
+
+
+def _timer_name(text):
+    """'Ofentimer 20 Minuten' -> 'Ofen', 'Timer für die Nudeln auf 8 Minuten' -> 'Nudeln', sonst ''."""
+    o = re.sub(r"\s+", " ", re.sub(r"[^\w ]", " ", text or "")).strip()
+    m = re.search(r"\b(\w{2,}?)timer\b", o, flags=re.I)
+    if m and _norm(m.group(1)) not in _KEIN_TIMERNAME and not re.fullmatch(r"(?i)(stell|start|setz)e?", m.group(1)):
+        return m.group(1)[:1].upper() + m.group(1)[1:].lower()
+    m = re.search(r"\b(?:für|fuer) (?:den |die |das |der )?(.+)$", o, flags=re.I)
+    if not m:
+        return ""
+    name = re.split(r"\s(?:auf|von|mit|in|für|fuer|stellen|starten)\b|\s\d|\s(?:eine?n?|zwei|drei|vier|fünf|fuenf|zehn|zwanzig|"
+                    r"dreißig|dreissig|halbe|viertel)\b", " " + m.group(1), flags=re.I)[0].strip()
+    if not name or re.search(r"\b(minuten?|sekunden?|stunden?)\b", name, flags=re.I) or len(name.split()) > 3:
+        return ""
+    return name
+
+
 def lokaler_befehl(text):
     """Schnelle Befehle ohne KI. Gibt (aktion, daten) zurueck oder None.
     aktion: timer, wecker, erinnerung, loeschen, status, schlummern."""
@@ -284,14 +320,22 @@ def lokaler_befehl(text):
     m = re.fullmatch(r"(?:schlummern|snooze|noch (\w+) minuten(?: schlafen)?)", t)
     if m:
         return "schlummern", {"minuten": _zahl(m.group(1)) or 9}
+    # Timer mit Namen: "Ofentimer aus", "wie lange noch beim Ofen?"
+    m = (re.fullmatch(r"(?:den |der )?(\w{2,}?)timer (?:aus|stopp|stop|abbrechen|loeschen|beenden|ausschalten)", t)
+         or re.fullmatch(r"(?:loesch|stopp|beend|stell)e? (?:den )?(\w{2,}?)timer(?: aus| ab)?", t)
+         or re.fullmatch(r"(?:den |der )?timer (?:fuer|von) (?:den |die |das |der )?(\D+?) (?:aus|stopp|stop|abbrechen|loeschen|beenden)", t))
+    if m and m.group(1) not in _KEIN_TIMERNAME:
+        return "loeschen", {"art": "timer", "stichwort": m.group(1)}
+    m = (re.fullmatch(r"wie (?:lange|viel zeit) (?:laeuft|dauert|braucht|hat|bleibt)? ?(?:der |die |das |den |mein |beim )?(\w{2,}?)timer(?: noch)?", t)
+         or re.fullmatch(r"wie lange (?:noch|dauert es noch|braucht es noch|laeuft es noch) (?:beim|bei der|bei den|bei dem|fuer die|fuer den|fuer das|fuer) (\D+?)", t)
+         or re.fullmatch(r"wie lange (?:brauchen|braucht|dauert|dauern) (?:die|der|das|den) (\D+?) noch", t))
+    if m and m.group(1) not in _KEIN_TIMERNAME:
+        return "status", {"art": "timer", "stichwort": m.group(1)}
     # Timer
-    if re.search(r"\btimer\b", t) or re.fullmatch(r"(\w+) (minuten|sekunden|stunden?)", t):
+    if re.search(r"\b\w*timer\b", t) or re.fullmatch(r"(\w+) (minuten|sekunden|stunden?)", t):
         sek = _dauer_aus_text(t)
-        if sek:
-            name = _original_rest(text, r"\b(?:für|fuer) (?:den |die |das )?(\D+?)$")
-            if re.search(r"\b(minuten?|sekunden?|stunden?)\b", name, flags=re.I):
-                name = ""
-            return "timer", {"in_sekunden": sek, "text": name}
+        if sek and not re.search(r"\b(sleep|schlaf|einschlaf)\w*timer\b", t):
+            return "timer", {"in_sekunden": sek, "text": _timer_name(text)}
     # Wecker
     m = re.fullmatch(r"(?:weck(?:e)? mich|(?:stell(?:e)? )?(?:einen |den |mir einen )?wecker(?: stellen)?)(?: (morgen|heute))?"
                      r"(?: frueh)? (?:um|auf|fuer|für) (\d{1,2})(?:(?::| uhr )(\d{2}))?(?: uhr)?(?: (jeden tag|taeglich|werktags|an werktagen))?", t)
