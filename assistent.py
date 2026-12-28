@@ -28,7 +28,7 @@ import customtkinter as ctk
 from tkinter import filedialog, messagebox
 
 APP_NAME = "Jarvis"
-APP_VERSION = "1.15.0"
+APP_VERSION = "1.16.0"
 
 
 def ressource(name):
@@ -8001,7 +8001,7 @@ def selbsttest():
         assert "Florian" in STIMMEN[DEFAULT_CONFIG["stimme"]]
         # weniger unnoetige Pausen: kein Komma vor "und"/"oder", kurze Klammern ohne Kommas, Gedankenstrich -> Komma
         t = fuer_sprache_bereinigen("Das Licht ist an, und die Heizung laeuft (im Bad). Fertig – das Teil liegt bereit.")
-        assert t == "Das Licht ist an und die Heizung laeuft im Bad. Fertig, das Teil liegt bereit.", t
+        assert t == "Das Licht ist an und die Heizung läuft im Bad. Fertig, das Teil liegt bereit.", t
 
     pruefe("Natuerliche Aussprache (Textaufbereitung)", sprech_test)
 
