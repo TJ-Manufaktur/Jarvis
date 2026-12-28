@@ -28,7 +28,7 @@ import customtkinter as ctk
 from tkinter import filedialog, messagebox
 
 APP_NAME = "Jarvis"
-APP_VERSION = "1.16.1"
+APP_VERSION = "1.16.2"
 
 
 def ressource(name):
@@ -2774,47 +2774,62 @@ def _satzweise_sprechen(text, cfg, hud, zustand, marken, sm):
 
     threading.Thread(target=erzeugen, daemon=True).start()
     pos = 0
-    while True:
-        eintrag = warteschlange.get()
-        if eintrag is None:
-            break
-        art, teil, daten, roh = eintrag
-        if art == "fehler":
-            raise teil
-        c = text.find(teil, pos)
-        c = pos if c < 0 else c
-        pos = c + len(teil)
-        if SPRACH_STOPP.is_set():
-            try:
-                os.remove(daten)
-            except OSError:
-                pass
-            continue
+    strom = {"obj": None, "geht": True}
 
-        def startet(laenge_ms, c=c, teil=teil, roh=roh):
-            jetzt = time.time()
-            if zustand["start"] is None:
-                zustand["start"] = jetzt
-            versatz = (jetzt - zustand["start"]) * 1000
-            neue = _marken_zuordnen(teil, roh) if roh else sm.marken_schaetzen(teil, laenge_ms)
-            for m in neue:
-                marken.append([round(m[0] + versatz), m[1], m[2] + c, m[3] + c])
-            zustand["dauer"] = versatz + laenge_ms
-            if hud:
-                hud_setzen(zustand="spricht", antwort=text, marken=list(marken), sprech_dauer=zustand["dauer"],
-                           sprech_start=zustand["start"], tempo_ms=62)
+    def startet(laenge_ms, c, teil, roh, abzug=0):
+        jetzt = time.time()
+        if zustand["start"] is None:
+            zustand["start"] = jetzt
+        versatz = (jetzt - zustand["start"]) * 1000
+        neue = _marken_zuordnen(teil, roh) if roh else sm.marken_schaetzen(teil, laenge_ms)
+        for m in neue:
+            marken.append([max(0, round(m[0] - abzug + versatz)), m[1], m[2] + c, m[3] + c])
+        zustand["dauer"] = versatz + laenge_ms
+        if hud:
+            hud_setzen(zustand="spricht", antwort=text, marken=list(marken), sprech_dauer=zustand["dauer"],
+                       sprech_start=zustand["start"], tempo_ms=62)
 
-        geraet = ausgabe_geraet()
-        try:
-            if geraet:
-                audiogeraete.mp3_abspielen(daten, geraet, stopp=SPRACH_STOPP, beim_start=startet)
-            else:
-                mp3_abspielen(daten, beim_start=startet)
-        finally:
+    try:
+        while True:
+            eintrag = warteschlange.get()
+            if eintrag is None:
+                break
+            art, teil, daten, roh = eintrag
+            if art == "fehler":
+                raise teil
+            c = text.find(teil, pos)
+            c = pos if c < 0 else c
+            pos = c + len(teil)
             try:
-                os.remove(daten)
-            except OSError:
-                pass
+                if SPRACH_STOPP.is_set():
+                    continue
+                # Bevorzugt: alle Teile in EINEN offenen Strom, Stille an den Raendern gekuerzt -> keine Luecken
+                if strom["geht"]:
+                    try:
+                        pcm, abzug = sm.stille_kuerzen(sm.pcm_aus_mp3(daten))
+                        if strom["obj"] is None:
+                            strom["obj"] = audiogeraete.SprachStrom(ausgabe_geraet())
+                    except Exception as e:
+                        print(f"Durchgehende Sprachausgabe nicht moeglich ({e}) - spiele Teil fuer Teil")
+                        strom["geht"] = False
+                if strom["geht"]:
+                    startet(len(pcm) / 4 / 44.1, c, teil, roh, abzug)
+                    strom["obj"].schreiben(pcm, SPRACH_STOPP)
+                    continue
+                geraet = ausgabe_geraet()
+                beim_start = lambda ms, c=c, teil=teil, roh=roh: startet(ms, c, teil, roh)
+                if geraet:
+                    audiogeraete.mp3_abspielen(daten, geraet, stopp=SPRACH_STOPP, beim_start=beim_start)
+                else:
+                    mp3_abspielen(daten, beim_start=beim_start)
+            finally:
+                try:
+                    os.remove(daten)
+                except OSError:
+                    pass
+    finally:
+        if strom["obj"] is not None:
+            strom["obj"].schliessen(sofort=SPRACH_STOPP.is_set())
 
 
 def vorlesen(text, cfg, hud=False):
@@ -4380,13 +4395,15 @@ class App(ctk.CTk):
     def pakete_abfragen(self, tage=14):
         import pakete
 
-        zugang = pakete.zugang_laden(daten_ordner(), profile().aktiv)
-        if not zugang:
+        zugaenge = pakete.zugaenge_laden(daten_ordner(), profile().aktiv)
+        if not zugaenge:
             return ("Dafuer brauche ich Zugriff auf dein Postfach. In den Einstellungen unter Dienste bei 'Pakete aus "
                     "E-Mails' deine Adresse und ein App-Passwort eintragen.")
-        self.status("Schaue in deine Versandmails ...")
+        self.status("Schaue in deine Versandmails ..." if len(zugaenge) == 1 else
+                    f"Schaue in deine {len(zugaenge)} Postfaecher ...")
         try:
-            return pakete.zusammenfassung(pakete.sendungen(pakete.postfach_lesen(zugang, tage=int(tage))))
+            mails, fehler = pakete.alle_lesen(zugaenge, tage=int(tage))
+            return pakete.zusammenfassung(pakete.sendungen(mails)) + pakete.fehler_hinweis(fehler)
         except pakete.PaketFehler as e:
             return str(e)
 
@@ -6197,78 +6214,129 @@ class EinstellungsFenster(ctk.CTkToplevel):
         self.master.neustarten()
 
     def postfach_bereich(self, rahmen):
-        import pakete
-
         self.rahmen = rahmen
         ctk.CTkLabel(rahmen, text="Pakete aus E-Mails", font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=8, pady=(16, 0))
         ctk.CTkLabel(rahmen, text="Fuer 'Wo ist mein Paket?': Jarvis liest nur die Versandmails der letzten 14 Tage (nur lesen, "
-                                  "nichts wird geloescht oder verschickt). Bitte ein App-Passwort deines Mail-Anbieters nehmen, "
-                                  "nicht dein normales Passwort (Gmail, GMX, Web.de, Outlook, iCloud bieten das an). "
-                                  "Gilt fuer das aktuelle Profil und bleibt verschluesselt auf diesem PC.",
+                                  "nichts wird geloescht oder verschickt). Mehrere Postfaecher moeglich - Jarvis schaut in alle. "
+                                  "Bitte jeweils ein App-Passwort des Mail-Anbieters nehmen, nicht das normale Passwort (Gmail, "
+                                  "GMX, Web.de, Outlook, iCloud bieten das an). Gilt fuer das aktuelle Profil und bleibt "
+                                  "verschluesselt auf diesem PC.",
                      text_color="gray", anchor="w", justify="left", wraplength=600).pack(fill="x", padx=8)
-        zugang = pakete.zugang_laden(daten_ordner(), profile().aktiv) or {}
-        ctk.CTkLabel(rahmen, text="E-Mail-Adresse", anchor="w").pack(fill="x", padx=8, pady=(8, 0))
+        self.postfach_liste = ctk.CTkFrame(rahmen, fg_color="transparent")
+        self.postfach_liste.pack(fill="x", padx=8, pady=(6, 0))
+        ctk.CTkLabel(rahmen, text="Postfach hinzufuegen oder aendern - E-Mail-Adresse", anchor="w").pack(fill="x", padx=8, pady=(8, 0))
         self.postfach_adresse = ctk.CTkEntry(rahmen)
-        self.postfach_adresse.insert(0, zugang.get("adresse", ""))
         self.postfach_adresse.pack(fill="x", padx=8)
-        ctk.CTkLabel(rahmen, text="App-Passwort (leer lassen = unveraendert)", anchor="w").pack(fill="x", padx=8, pady=(8, 0))
+        ctk.CTkLabel(rahmen, text="App-Passwort (beim Aendern leer lassen = unveraendert)", anchor="w").pack(fill="x", padx=8, pady=(8, 0))
         self.postfach_passwort = ctk.CTkEntry(rahmen, show="*")
         self.postfach_passwort.pack(fill="x", padx=8)
         ctk.CTkLabel(rahmen, text="IMAP-Server (leer = automatisch)", anchor="w").pack(fill="x", padx=8, pady=(8, 0))
         self.postfach_server = ctk.CTkEntry(rahmen)
-        self.postfach_server.insert(0, zugang.get("server", ""))
         self.postfach_server.pack(fill="x", padx=8)
-        self.postfach_zustand = ctk.CTkLabel(rahmen, text="Eingerichtet." if zugang else "", text_color="gray", anchor="w")
+        self.postfach_zustand = ctk.CTkLabel(rahmen, text="", text_color="gray", anchor="w", justify="left", wraplength=600)
         self.postfach_zustand.pack(fill="x", padx=8)
         zeile = ctk.CTkFrame(rahmen, fg_color="transparent")
         zeile.pack(fill="x", padx=8, pady=4)
-        ctk.CTkButton(zeile, text="Testen", width=90, fg_color="#0b3a4a", hover_color="#145b73",
-                      command=self.postfach_testen).pack(side="left")
-        ctk.CTkButton(zeile, text="Entfernen", width=90, fg_color="#5a1f1f", hover_color="#7a2a2a",
-                      command=self.postfach_entfernen).pack(side="left", padx=6)
+        ctk.CTkButton(zeile, text="Hinzufuegen", width=110, command=self.postfach_hinzufuegen).pack(side="left")
+        ctk.CTkButton(zeile, text="Alle testen", width=100, fg_color="#0b3a4a", hover_color="#145b73",
+                      command=self.postfach_testen).pack(side="left", padx=6)
+        self.postfach_liste_zeigen()
+
+    def postfach_liste_zeigen(self):
+        import pakete
+
+        for kind in self.postfach_liste.winfo_children():
+            kind.destroy()
+        liste = pakete.adressen(daten_ordner(), profile().aktiv)
+        if not liste:
+            ctk.CTkLabel(self.postfach_liste, text="Noch kein Postfach eingerichtet.", text_color="gray", anchor="w"
+                         ).pack(fill="x")
+        for adresse in liste:
+            z = ctk.CTkFrame(self.postfach_liste, fg_color="transparent")
+            z.pack(fill="x", pady=1)
+            ctk.CTkLabel(z, text=adresse, anchor="w").pack(side="left", fill="x", expand=True)
+            ctk.CTkButton(z, text="Aendern", width=70, fg_color="#0b3a4a", hover_color="#145b73",
+                          command=lambda a=adresse: self.postfach_bearbeiten(a)).pack(side="right", padx=(4, 0))
+            ctk.CTkButton(z, text="Entfernen", width=80, fg_color="#5a1f1f", hover_color="#7a2a2a",
+                          command=lambda a=adresse: self.postfach_entfernen(a)).pack(side="right")
+
+    def postfach_bearbeiten(self, adresse):
+        import pakete
+
+        zugang = next((z for z in pakete.zugaenge_laden(daten_ordner(), profile().aktiv)
+                       if z.get("adresse") == adresse), {})
+        for feld, wert in ((self.postfach_adresse, adresse), (self.postfach_server, zugang.get("server", ""))):
+            feld.delete(0, "end")
+            feld.insert(0, wert)
+        self.postfach_passwort.delete(0, "end")
+        self.postfach_zustand.configure(text="Neues App-Passwort eintragen oder leer lassen, dann 'Hinzufuegen'.")
 
     def postfach_uebernehmen(self):
-        """Beim Speichern und Testen: Zugang verschluesselt ablegen (nie in config.json, nie an die KI)."""
+        """Beim Hinzufuegen und Speichern: Zugang verschluesselt ablegen (nie in config.json, nie an die KI).
+        Gibt das gespeicherte Postfach zurueck (oder None, wenn nichts eingetragen ist)."""
         import pakete
 
         adresse = self.postfach_adresse.get().strip()
-        passwort = self.postfach_passwort.get()
-        alt = pakete.zugang_laden(daten_ordner(), profile().aktiv) or {}
         if not adresse:
-            return alt or None
+            return None
+        if "@" not in adresse:
+            raise pakete.PaketFehler("Das sieht nicht wie eine E-Mail-Adresse aus.")
+        passwort = self.postfach_passwort.get()
         if not passwort:
+            alt = next((z for z in pakete.zugaenge_laden(daten_ordner(), profile().aktiv)
+                        if z.get("adresse", "").lower() == adresse.lower()), None)
             if not alt:
-                return None
+                raise pakete.PaketFehler("Bitte noch das App-Passwort fuer dieses Postfach eintragen.")
             passwort = alt["passwort"]
         pakete.zugang_speichern(daten_ordner(), profile().aktiv, adresse, passwort, self.postfach_server.get().strip())
-        self.postfach_passwort.delete(0, "end")
-        return pakete.zugang_laden(daten_ordner(), profile().aktiv)
+        for feld in (self.postfach_adresse, self.postfach_passwort, self.postfach_server):
+            feld.delete(0, "end")
+        self.postfach_liste_zeigen()
+        return next((z for z in pakete.zugaenge_laden(daten_ordner(), profile().aktiv)
+                     if z.get("adresse", "").lower() == adresse.lower()), None)
 
-    def postfach_testen(self):
+    def postfach_hinzufuegen(self):
         import pakete
 
-        zugang = self.postfach_uebernehmen()
+        try:
+            zugang = self.postfach_uebernehmen()
+        except pakete.PaketFehler as e:
+            self.postfach_zustand.configure(text=str(e))
+            return
         if not zugang:
             self.postfach_zustand.configure(text="Bitte Adresse und App-Passwort eintragen.")
+            return
+        self.postfach_testen([zugang])
+
+    def postfach_testen(self, zugaenge=None):
+        import pakete
+
+        zugaenge = zugaenge or pakete.zugaenge_laden(daten_ordner(), profile().aktiv)
+        if not zugaenge:
+            self.postfach_zustand.configure(text="Noch kein Postfach eingerichtet.")
             return
         self.postfach_zustand.configure(text="Teste ...")
 
         def arbeiten():
-            try:
-                liste = pakete.sendungen(pakete.postfach_lesen(zugang))
-                text = f"Verbindung klappt. {len(liste)} Sendung(en) gefunden."
-            except pakete.PaketFehler as e:
-                text = str(e)
+            zeilen = []
+            for zugang in zugaenge:
+                try:
+                    anzahl = len(pakete.sendungen(pakete.postfach_lesen(zugang)))
+                    zeilen.append(f"{zugang['adresse']}: Verbindung klappt, {anzahl} Sendung(en) gefunden.")
+                except pakete.PaketFehler as e:
+                    zeilen.append(f"{zugang['adresse']}: {e}")
+            text = "\n".join(zeilen)
             self.master.im_ui(lambda: self.winfo_exists() and self.postfach_zustand.configure(text=text))
         threading.Thread(target=arbeiten, daemon=True).start()
 
-    def postfach_entfernen(self):
+    def postfach_entfernen(self, adresse):
         import pakete
 
-        pakete.zugang_speichern(daten_ordner(), profile().aktiv, "", "")
-        self.postfach_adresse.delete(0, "end")
-        self.postfach_passwort.delete(0, "end")
-        self.postfach_zustand.configure(text="Zugang entfernt.")
+        if not messagebox.askyesno(APP_NAME, f"Postfach {adresse} entfernen?", parent=self):
+            return
+        pakete.zugang_entfernen(daten_ordner(), profile().aktiv, adresse)
+        self.postfach_liste_zeigen()
+        self.postfach_zustand.configure(text=f"{adresse} entfernt.")
 
     def boxen_bereich(self, rahmen, cfg, feld_alt):
         self.rahmen = rahmen
@@ -6627,7 +6695,7 @@ class EinstellungsFenster(ctk.CTkToplevel):
         mikrofon_einstellen(cfg)
         if hasattr(self, "postfach_adresse"):
             try:
-                self.postfach_uebernehmen()
+                self.postfach_uebernehmen()      # halb ausgefuelltes Postfach nicht verlieren
             except Exception as e:
                 print(f"Postfach speichern: {e}")
         if alt.get("stt_stufe") != cfg.get("stt_stufe") and cfg.get("stt_stufe") != "google":

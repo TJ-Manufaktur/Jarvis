@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.16.2
+- Pakete aus mehreren Postfächern: In Einstellungen → Dienste beliebig viele E-Mail-Adressen eintragen (bis zu 6), „Wo ist mein Paket?“ schaut in alle
+- Flüssigeres Sprechen: keine längeren Pausen mehr zwischen den Sätzen – die Stimme läuft jetzt durchgehend
+
 ## 1.16.1
 - Der Humor-Regler lässt sich jetzt in 1er-Schritten einstellen – und hat ein paar versteckte Überraschungen
 

@@ -53,37 +53,84 @@ def server_raten(adresse):
 
 # ---------------------------------------------------------------- Zugang (pro Profil)
 
-def zugang_laden(ordner, profil):
+MAX_POSTFAECHER = 6
+
+
+def _alle_lesen(ordner):
+    try:
+        return json.loads((Path(ordner) / ZUGANG_DATEI).read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def _eintraege(alle, profil):
+    """Pro Profil eine Liste von Postfaechern (aeltere Versionen speicherten nur eines)."""
+    daten = alle.get(profil or "haupt") or []
+    return [daten] if isinstance(daten, dict) else [d for d in daten if isinstance(d, dict)]
+
+
+def zugaenge_laden(ordner, profil):
+    """Alle Postfaecher des Profils mit entschluesseltem Passwort (nicht lesbare werden uebersprungen)."""
     import kalender
 
-    try:
-        daten = json.loads((Path(ordner) / ZUGANG_DATEI).read_text(encoding="utf-8")).get(profil or "haupt")
-    except Exception:
-        return None
-    if not daten:
-        return None
-    try:
-        daten = dict(daten, passwort=kalender.entschuetzen(daten.get("passwort", "")))
-    except Exception:
-        return None
-    return daten
+    ergebnis = []
+    for daten in _eintraege(_alle_lesen(ordner), profil):
+        try:
+            ergebnis.append(dict(daten, passwort=kalender.entschuetzen(daten.get("passwort", ""))))
+        except Exception:
+            continue
+    return ergebnis
+
+
+def zugang_laden(ordner, profil):
+    """Erstes Postfach (fuer aeltere Aufrufer)."""
+    alle = zugaenge_laden(ordner, profil)
+    return alle[0] if alle else None
+
+
+def adressen(ordner, profil):
+    """Nur die Adressen (ohne Passwort) - fuer die Anzeige."""
+    return [d.get("adresse", "") for d in _eintraege(_alle_lesen(ordner), profil)]
+
+
+def _schreiben(ordner, alle):
+    pfad = Path(ordner) / ZUGANG_DATEI
+    pfad.parent.mkdir(parents=True, exist_ok=True)
+    pfad.write_text(json.dumps(alle, indent=1), encoding="utf-8")
 
 
 def zugang_speichern(ordner, profil, adresse, passwort, server=""):
+    """Fuegt ein Postfach hinzu oder aktualisiert es (gleiche Adresse). Leere Adresse = alle Postfaecher entfernen."""
     import kalender
 
-    pfad = Path(ordner) / ZUGANG_DATEI
-    try:
-        alle = json.loads(pfad.read_text(encoding="utf-8"))
-    except Exception:
-        alle = {}
-    if adresse:
-        alle[profil or "haupt"] = {"adresse": adresse.strip(), "server": (server or server_raten(adresse)).strip(),
-                                   "passwort": kalender.schuetzen(passwort)}
+    alle = _alle_lesen(ordner)
+    schluessel = profil or "haupt"
+    if not adresse:
+        alle.pop(schluessel, None)
+        _schreiben(ordner, alle)
+        return
+    adresse = adresse.strip()
+    liste = [d for d in _eintraege(alle, profil) if d.get("adresse", "").lower() != adresse.lower()]
+    if len(liste) >= MAX_POSTFAECHER:
+        raise PaketFehler(f"Hoechstens {MAX_POSTFAECHER} Postfaecher pro Profil.")
+    neu = {"adresse": adresse, "server": (server or server_raten(adresse)).strip(), "passwort": kalender.schuetzen(passwort)}
+    alt = [d.get("adresse", "").lower() for d in _eintraege(alle, profil)]
+    if adresse.lower() in alt:      # an der alten Stelle lassen
+        liste.insert(alt.index(adresse.lower()), neu)
+    else:
+        liste.append(neu)
+    alle[schluessel] = liste
+    _schreiben(ordner, alle)
+
+
+def zugang_entfernen(ordner, profil, adresse):
+    alle = _alle_lesen(ordner)
+    liste = [d for d in _eintraege(alle, profil) if d.get("adresse", "").lower() != (adresse or "").strip().lower()]
+    if liste:
+        alle[profil or "haupt"] = liste
     else:
         alle.pop(profil or "haupt", None)
-    pfad.parent.mkdir(parents=True, exist_ok=True)
-    pfad.write_text(json.dumps(alle, indent=1), encoding="utf-8")
+    _schreiben(ordner, alle)
 
 
 # ---------------------------------------------------------------- Mails lesen
@@ -158,6 +205,29 @@ def postfach_lesen(zugang, tage=14, verbindung=None):
             imap.logout()
         except Exception:
             pass
+
+
+def alle_lesen(zugaenge, tage=14, verbindungen=None):
+    """Liest alle Postfaecher. Gibt (mails, fehler) zurueck; fehler = [(adresse, meldung)].
+    Klappt keines, wird der erste Fehler geworfen."""
+    mails, fehler = [], []
+    for i, zugang in enumerate(zugaenge):
+        try:
+            mails += postfach_lesen(zugang, tage=tage, verbindung=(verbindungen or {}).get(zugang.get("adresse")))
+        except PaketFehler as e:
+            fehler.append((zugang.get("adresse", "?"), str(e)))
+    if fehler and len(fehler) == len(zugaenge):
+        if len(fehler) == 1:
+            raise PaketFehler(fehler[0][1])
+        raise PaketFehler("Keines deiner Postfaecher war erreichbar. " + fehler[0][1])
+    return mails, fehler
+
+
+def fehler_hinweis(fehler):
+    if not fehler:
+        return ""
+    namen = ", ".join(a.split("@")[0] + " bei " + a.split("@")[-1] for a, _ in fehler)
+    return f" Nicht nachsehen konnte ich im Postfach {namen}."
 
 
 # ---------------------------------------------------------------- Auswerten

@@ -30,10 +30,12 @@ Persönlicher KI-Desktop-Assistent für Windows (nur privater Gebrauch). Sprache
   Geraet: Stimme per miniaudio entpackt und ueber PyAudio, Toene ueber `piepton(...)`, Klaenge per `KlangSchleife`.
   AAC-Radiosender (WMP-Weg) bleiben auf dem Windows-Standard.
 - `stimme.py` – Sprachausgabe in Teilen (`teile`, Vorproduktion in `_satzweise_sprechen`, edge-tts), Aussprache-Woerterbuch
-  (`aussprache`, Zeilen `geschrieben = gesprochen`). Lokale Stimmen (Kokoro, Piper, Pocket TTS) getestet und verworfen:
+  (`aussprache`, Zeilen `geschrieben = gesprochen`). Teile laufen durch einen offenen `audiogeraete.SprachStrom`,
+  Stille an den Raendern per `stille_kuerzen` gekuerzt (sonst Luecken zwischen den Saetzen). Lokale Stimmen (Kokoro, Piper, Pocket TTS) getestet und verworfen:
   klingen deutlich schlechter als Florian. `stimme_test.py`.
 - `kochen.py` – Kochmodus (`Kochsitzung`, lokale Befehle weiter/zurueck/Zutaten/Timer), gestartet ueber Werkzeug `kochmodus`.
-- `pakete.py` – Paketstand aus Versandmails (IMAP nur lesen, App-Passwort per DPAPI in `postfach_zugang.json`, pro Profil).
+- `pakete.py` – Paketstand aus Versandmails (IMAP nur lesen, App-Passwort per DPAPI in `postfach_zugang.json`, pro Profil
+  eine Liste von bis zu 6 Postfaechern, `zugaenge_laden`/`alle_lesen`; alte Einzel-Eintraege werden weiter gelesen).
 - `fehlerbericht.py` – ZIP mit Protokoll/Selbsttest/technischen Einstellungen auf den Desktop; Geheimes und Persoenliches nie.
 - Nicht stoeren: `nicht_stoeren` (Ruhezeit) und `nicht_stoeren_bis`; `nicht_stoeren_aktiv()` vor jeder Ansage von sich aus.
   Routinen mit Uhrzeit: `Name [werktags 6:30]: ...`, `routinen_zeitplan()`, Thread `_routinen_zeitplan_beobachten`.

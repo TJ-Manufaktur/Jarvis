@@ -16,6 +16,15 @@ def pruefen():
     assert sm.aussprache_anwenden("Auf 1live und WDR, nicht WDRX.", w) == "Auf Einslaif und We De Er, nicht WDRX."
     m = sm.marken_schaetzen("Hallo du da", 1000)
     assert len(m) == 3 and m[0][2:] == [0, 5] and m[-1][2:] == [9, 11] and abs(m[-1][0] + m[-1][1] - 1000) <= 2
+    # Stille an den Raendern kuerzen (vorne fast ganz, hinten auf eine Satzpause)
+    import numpy as np
+
+    rate = 44100
+    stille, ton = np.zeros((rate // 2, 2), "<i2"), np.full((rate, 2), 3000, "<i2")
+    pcm, vorne = sm.stille_kuerzen(np.concatenate([stille, ton, stille]).tobytes(), rate, 2)
+    dauer = len(pcm) / 4 / rate * 1000
+    assert 470 <= vorne <= 490 and 1150 <= dauer <= 1220, (vorne, dauer)
+    assert sm.stille_kuerzen(stille.tobytes(), rate, 2) == (b"", 0)
     return True
 
 

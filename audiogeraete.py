@@ -137,6 +137,42 @@ def pcm_abspielen(daten, rate, kanaele, geraet, stopp=None, beim_start=None, fak
         pa.terminate()
 
 
+class SprachStrom:
+    """Ein offener Ausgabestrom fuer mehrere Sprachteile hintereinander - ohne Luecke und ohne Knacken dazwischen."""
+
+    def __init__(self, geraet, rate=44100, kanaele=2):
+        import pyaudio
+
+        self.pa = pyaudio.PyAudio()
+        try:
+            self.strom = ausgabe_oeffnen(self.pa, geraet, rate, kanaele)
+        except Exception:
+            self.pa.terminate()
+            raise
+        self.rate, self.kanaele = rate, kanaele
+
+    def schreiben(self, daten, stopp=None):
+        """Blockiert, bis die Daten im Puffer sind. False, wenn abgebrochen wurde."""
+        block = 2048 * self.kanaele
+        for start in range(0, len(daten), block):
+            if stopp is not None and stopp.is_set():
+                return False
+            self.strom.write(daten[start:start + block])
+        return True
+
+    def schliessen(self, sofort=False):
+        try:
+            if sofort:
+                self.strom.abort_stream()      # Stopp: nicht zu Ende spielen
+            else:
+                self.strom.stop_stream()       # wartet, bis der Rest gespielt ist
+            self.strom.close()
+        except Exception:
+            pass
+        finally:
+            self.pa.terminate()
+
+
 def leiser(stueck, faktor):
     if faktor >= 0.999:
         return stueck

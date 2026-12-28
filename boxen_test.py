@@ -177,6 +177,37 @@ def pakete_pruefen():
         raise AssertionError("falsches Passwort nicht erkannt")
     except pakete.PaketFehler:
         pass
+    # Mehrere Postfaecher: speichern, alte Einzel-Form lesen, zusammen lesen, eins faellt aus
+    import json
+    import tempfile
+    from pathlib import Path
+    import kalender
+
+    with tempfile.TemporaryDirectory() as ordner:
+        alt = {"haupt": {"adresse": "alt@web.de", "server": "imap.web.de", "passwort": kalender.schuetzen("pw0")}}
+        (Path(ordner) / pakete.ZUGANG_DATEI).write_text(json.dumps(alt), encoding="utf-8")
+        assert pakete.adressen(ordner, None) == ["alt@web.de"] and pakete.zugang_laden(ordner, None)["passwort"] == "pw0"
+        pakete.zugang_speichern(ordner, None, "ich@gmx.de", "geheim")
+        pakete.zugang_speichern(ordner, None, "ALT@web.de", "pw2")          # aendern, Reihenfolge bleibt
+        assert pakete.adressen(ordner, None) == ["ALT@web.de", "ich@gmx.de"]
+        assert [z["passwort"] for z in pakete.zugaenge_laden(ordner, None)] == ["pw2", "geheim"]
+        assert "geheim" not in (Path(ordner) / pakete.ZUGANG_DATEI).read_text(encoding="utf-8")
+        assert pakete.zugaenge_laden(ordner, "anna") == []
+        zugaenge = pakete.zugaenge_laden(ordner, None)
+        zugaenge[0]["passwort"] = "falsch"
+        mails, fehler = pakete.alle_lesen(zugaenge, verbindungen={"ALT@web.de": _FalschesImap(), "ich@gmx.de": _FalschesImap()})
+        assert len(mails) == 3 and fehler and fehler[0][0] == "ALT@web.de"
+        assert "ALT bei web.de" in pakete.fehler_hinweis(fehler)
+        zugaenge[1]["passwort"] = "falsch"
+        try:
+            pakete.alle_lesen(zugaenge, verbindungen={"ALT@web.de": _FalschesImap(), "ich@gmx.de": _FalschesImap()})
+            raise AssertionError("alle Postfaecher kaputt nicht gemeldet")
+        except pakete.PaketFehler:
+            pass
+        pakete.zugang_entfernen(ordner, None, "alt@web.de")
+        assert pakete.adressen(ordner, None) == ["ich@gmx.de"]
+        pakete.zugang_entfernen(ordner, None, "ich@gmx.de")
+        assert pakete.adressen(ordner, None) == []
     assert pakete.server_raten("max@web.de") == "imap.web.de" and pakete.server_raten("a@firma.de") == "imap.firma.de"
     for satz in ("Wo ist mein Paket?", "Kommt heute ein Paket?", "Welche Pakete kommen", "Paketstatus"):
         assert pakete.lokaler_befehl(satz), satz

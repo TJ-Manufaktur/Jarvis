@@ -52,6 +52,35 @@ def aussprache_anwenden(text, eintraege):
     return text
 
 
+def pcm_aus_mp3(pfad, rate=44100, kanaele=2):
+    """MP3 -> 16-bit-PCM (44,1 kHz Stereo kann jedes Ausgabegeraet)."""
+    import miniaudio
+
+    ton = miniaudio.decode_file(str(pfad), output_format=miniaudio.SampleFormat.SIGNED16, nchannels=kanaele, sample_rate=rate)
+    return ton.samples.tobytes()
+
+
+def stille_kuerzen(pcm, rate=44100, kanaele=2, vorne_ms=20, hinten_ms=170, schwelle=350):
+    """Kuerzt die Stille am Anfang und Ende eines Sprachteils auf eine natuerliche Satzpause.
+    Gibt (pcm, abgeschnitten_vorne_ms) zurueck - Letzteres braucht das HUD fuer die Wortmarken."""
+    import numpy as np
+
+    x = np.frombuffer(pcm, dtype="<i2")
+    x = x[: len(x) // kanaele * kanaele].reshape(-1, kanaele)
+    fenster = max(1, rate // 100)                      # 10 ms
+    n = len(x) // fenster
+    if n == 0:
+        return pcm, 0
+    laut = np.abs(x[: n * fenster]).max(axis=1).reshape(n, fenster).max(axis=1) > schwelle
+    if not laut.any():
+        return b"", 0
+    erstes = int(np.argmax(laut))
+    letztes = n - 1 - int(np.argmax(laut[::-1]))
+    a = max(0, erstes * fenster - rate * vorne_ms // 1000)
+    b = min(len(x), (letztes + 1) * fenster + rate * hinten_ms // 1000)
+    return x[a:b].tobytes(), round(a * 1000 / rate)
+
+
 def marken_schaetzen(teil, laenge_ms):
     """Ohne Wortgrenzen (lokale Stimme): Zeit nach Wortlaenge verteilen -> [[start_ms, dauer_ms, von, bis]]."""
     woerter = [(m.start(), m.end()) for m in re.finditer(r"\S+", teil)]
