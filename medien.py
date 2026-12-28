@@ -39,28 +39,25 @@ _KLANG_WORTE = [
 _SPIELER = r"""
 $ErrorActionPreference = 'Stop'
 try {
-  Add-Type -AssemblyName PresentationCore
-  $p = New-Object System.Windows.Media.MediaPlayer
-  $p.Volume = [double]$env:JARVIS_LAUT
-  $p.Open([Uri]$env:JARVIS_URL)
-  $p.Play()
+  $w = New-Object -ComObject WMPlayer.OCX
+  $w.settings.autoStart = $true
+  $w.settings.volume = [int](100 * [double]$env:JARVIS_LAUT)
+  $w.URL = $env:JARVIS_URL
+  $w.controls.play()
+  $eltern = [int]$env:JARVIS_ELTERN
   $gemeldet = $false
   $start = Get-Date
-  $eltern = [int]$env:JARVIS_ELTERN
   $runde = 0
   while ($true) {
     Start-Sleep -Milliseconds 300
     $runde++
     if ($runde % 10 -eq 0 -and -not (Get-Process -Id $eltern -ErrorAction SilentlyContinue)) { exit 0 }
+    $zustand = $w.playState      # 3 = spielt, 1 = gestoppt, 8 = Ende, 10 = bereit
     if (-not $gemeldet) {
-      if ($p.Position.TotalMilliseconds -gt 0) { [Console]::Out.WriteLine('LAEUFT'); [Console]::Out.Flush(); $gemeldet = $true }
+      if ($zustand -eq 3) { [Console]::Out.WriteLine('LAEUFT'); [Console]::Out.Flush(); $gemeldet = $true }
       elseif (((Get-Date) - $start).TotalSeconds -gt 15) { [Console]::Out.WriteLine('FEHLER'); exit 2 }
-    }
-    if ($p.NaturalDuration.HasTimeSpan) {
-      $rest = $p.NaturalDuration.TimeSpan - $p.Position
-      if ($rest.TotalMilliseconds -lt 400) {
-        if ($env:JARVIS_SCHLEIFE -eq '1') { $p.Position = [TimeSpan]::Zero; $p.Play() } else { Start-Sleep 1; exit 0 }
-      }
+    } elseif ($zustand -eq 1 -or $zustand -eq 8 -or $zustand -eq 10) {
+      if ($env:JARVIS_SCHLEIFE -eq '1') { $w.controls.play() } else { exit 0 }
     }
   }
 } catch { [Console]::Out.WriteLine('FEHLER ' + $_.Exception.Message); exit 1 }
@@ -124,7 +121,8 @@ def sender_suchen(name, favoriten=None, http=requests):
         n = _norm(s.get("name", "")).replace(" ", "")
         g = _norm(name).replace(" ", "")
         return (n == g, n.startswith(g), s.get("countrycode") in ("DE", "AT", "CH"),
-                int(s.get("clickcount") or 0), int(s.get("bitrate") or 0))
+                (s.get("codec") or "").upper() in ("MP3", "OGG", "FLAC"), int(s.get("clickcount") or 0),
+                int(s.get("bitrate") or 0))
 
     s = max(kandidaten, key=wertung)
     return {"name": re.sub(r"\s+", " ", s.get("name", name)).strip()[:60], "url": s.get("url_resolved") or s["url"],
@@ -218,6 +216,125 @@ def klang_datei(art, ordner, sekunden=60, rate=22050):
 
 # ================================================================ Abspielen
 
+class _HttpQuelle:
+    """Liest einen Internet-Audiostrom (Radio oder Podcast-MP3) fuer miniaudio. Erst beim Abspielen erzeugt."""
+
+    FORMATE = {"mpeg": "MP3", "mp3": "MP3", "x-mpeg": "MP3", "mpeg3": "MP3", "ogg": "VORBIS", "vorbis": "VORBIS",
+               "flac": "FLAC", "x-flac": "FLAC", "wav": "WAV", "x-wav": "WAV"}
+
+    def __init__(self, url, zeitlimit=10):
+        import urllib.request
+
+        anfrage = urllib.request.Request(url, headers={"User-Agent": KOPF["User-Agent"], "Icy-MetaData": "0"})
+        self.antwort = urllib.request.urlopen(anfrage, timeout=zeitlimit)
+        typ = (self.antwort.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        self.format = self.FORMATE.get(typ.split("/")[-1])
+        if not self.format and re.search(r"\.mp3(\?|$)", self.antwort.geturl() or url, flags=re.I):
+            self.format = "MP3"
+        self.zu = False
+
+    def read(self, anzahl):
+        if self.zu:
+            return b""
+        try:
+            return self.antwort.read(anzahl) or b""
+        except Exception:
+            return b""
+
+    def seek(self, offset, origin):
+        return False
+
+    def close(self):
+        self.zu = True
+        try:
+            self.antwort.close()
+        except Exception:
+            pass
+
+
+class StromSpieler:
+    """Radio/Podcast direkt in Jarvis abspielen (miniaudio entpackt MP3/OGG/FLAC, PyAudio gibt aus).
+    Vorteile: auf dem gewaehlten Ausgabegeraet, kein Windows Media Player noetig, Leiserdrehen ohne pycaw."""
+
+    def __init__(self, url, geraet=None, lautstaerke=0.6):
+        self.url, self.geraet, self.lautstaerke = url, geraet, lautstaerke
+        self.geduckt = 1.0
+        self.stopp = threading.Event()
+        self.bereit = threading.Event()
+        self.fehler = None
+        self.quelle = None
+        self.faden = threading.Thread(target=self._laufen, daemon=True)
+
+    def starten(self, warten=15.0):
+        self.faden.start()
+        self.bereit.wait(warten)
+        if not self.bereit.is_set() or self.fehler:
+            self.anhalten()
+            return False
+        return True
+
+    def laeuft(self):
+        return self.faden.is_alive() and not self.stopp.is_set()
+
+    def anhalten(self):
+        self.stopp.set()
+        if self.quelle:
+            self.quelle.close()
+
+    def _laufen(self):
+        import miniaudio
+        import pyaudio
+
+        import audiogeraete
+
+        pa = strom = None
+        try:
+            klasse = type("Quelle", (_HttpQuelle, miniaudio.StreamableSource), {})
+            self.quelle = klasse(self.url)
+            if self.stopp.is_set():
+                return
+            if not self.quelle.format:
+                raise MedienFehler("Format wird nicht unterstuetzt (z. B. AAC).")
+            stuecke = miniaudio.stream_any(self.quelle, getattr(miniaudio.FileFormat, self.quelle.format),
+                                           output_format=miniaudio.SampleFormat.SIGNED16, nchannels=2,
+                                           sample_rate=44100, frames_to_read=2048)
+            erstes = next(stuecke)
+            pa = pyaudio.PyAudio()
+            strom = audiogeraete.ausgabe_oeffnen(pa, self.geraet, 44100, 2)
+            self.bereit.set()
+            stueck = erstes
+            while not self.stopp.is_set():
+                strom.write(audiogeraete.leiser(stueck.tobytes(), self.lautstaerke * self.geduckt))
+                stueck = next(stuecke)
+        except StopIteration:
+            pass
+        except Exception as e:
+            self.fehler = e
+            print(f"Stream: {e}")
+        finally:
+            self.bereit.set()
+            self.stopp.set()
+            if strom:
+                try:
+                    strom.stop_stream()
+                    strom.close()
+                except Exception:
+                    pass
+            if pa:
+                pa.terminate()
+            if self.quelle:
+                self.quelle.close()
+
+
+def intern_moeglich():
+    try:
+        import miniaudio  # noqa: F401
+        import pyaudio  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
 class Spieler:
     """Ein Medium zur Zeit. Laeuft als eigener Prozess, damit Jarvis nie haengt."""
 
@@ -265,7 +382,7 @@ class Spieler:
         """Startet die Wiedergabe und wartet, bis Ton kommt. Wirft MedienFehler, wenn nicht.
         geraet + datei: Klang direkt auf dem gewaehlten Ausgabegeraet (Radio-Streams immer ueber den Windows-Standard)."""
         self.stoppen()
-        if geraet and datei:
+        if datei and intern_moeglich():
             import audiogeraete
 
             s = audiogeraete.KlangSchleife(datei, geraet, lautstaerke)
@@ -274,6 +391,13 @@ class Spieler:
             with self._lock:
                 self.schleife, self.was = s, dict(info)
             return True
+        if re.match(r"https?://", str(url)) and intern_moeglich():
+            s = StromSpieler(url, geraet, lautstaerke)
+            if s.starten(warten):
+                with self._lock:
+                    self.schleife, self.was = s, dict(info)
+                return True
+            print(f"Interner Spieler ging nicht ({s.fehler}), versuche den Windows Media Player.")
         if sys.platform != "win32":
             raise MedienFehler("Abspielen geht nur unter Windows.")
         umgebung = dict(os.environ, JARVIS_URL=str(url), JARVIS_LAUT=f"{max(0.05, min(1.0, lautstaerke)):.2f}",
@@ -290,8 +414,10 @@ class Spieler:
                 p.kill()
             except Exception:
                 pass
-            raise MedienFehler("Das laesst sich gerade nicht abspielen. Entweder ist der Sender offline, oder Windows fehlen "
-                               "die Medienfunktionen (bei Windows N das Media Feature Pack installieren).")
+            grund = (zeile[0] if zeile else "keine Antwort").replace("FEHLER", "").strip()
+            print(f"Windows Media Player: {grund or 'kein Ton'}")
+            raise MedienFehler("Das laesst sich gerade nicht abspielen. Vielleicht ist der Sender offline, versuch einen "
+                               "anderen oder sag den Namen etwas genauer.")
         with self._lock:
             self.prozess, self.was = p, dict(info)
         return True

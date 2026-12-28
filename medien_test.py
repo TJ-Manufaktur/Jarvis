@@ -121,7 +121,75 @@ def pruefen():
     assert bb == dt.date(2026, 11, 18), bb
     assert "Fronleichnam" not in schnell.feiertage(2026, "") and "Reformationstag" in schnell.feiertage(2026, "NI")
     geraete_pruefen()
+    strom_pruefen()
     return True
+
+
+def strom_pruefen():
+    """Radio-Stream ueber den internen Spieler: lokaler Testsender (WAV), Ausgabe in ein falsches PyAudio."""
+    import http.server
+    import sys
+    import threading
+    import time
+    import types
+
+    if not medien.intern_moeglich():
+        return
+    geschrieben = []
+
+    class Strom:
+        def write(self, b):
+            geschrieben.append(len(b))
+            time.sleep(0.005)
+
+        def stop_stream(self):
+            pass
+
+        def close(self):
+            pass
+
+    class PA(_FalschesPyAudio):
+        def open(self, **optionen):
+            return Strom()
+
+        def terminate(self):
+            pass
+
+    with tempfile.TemporaryDirectory() as ordner:
+        daten = medien.klang_datei("rauschen", ordner, sekunden=3, rate=8000).read_bytes()
+
+    class Sender(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/wav" if self.path == "/radio" else "audio/aacp")
+            self.end_headers()
+            try:
+                self.wfile.write(daten)
+            except Exception:
+                pass
+
+        def log_message(self, *a):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Sender)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    echt = sys.modules.get("pyaudio")
+    sys.modules["pyaudio"] = types.SimpleNamespace(PyAudio=PA, paMME=2, paInt16=8)
+    try:
+        adresse = f"http://127.0.0.1:{server.server_address[1]}"
+        s = medien.StromSpieler(adresse + "/radio", None, 0.5)
+        assert s.starten(10), s.fehler
+        time.sleep(0.3)
+        s.anhalten()
+        assert sum(geschrieben) > 10000, sum(geschrieben)
+        aac = medien.StromSpieler(adresse + "/aac", None, 0.5)
+        assert not aac.starten(5) and "AAC" in str(aac.fehler)      # dann uebernimmt der Windows Media Player
+    finally:
+        server.shutdown()
+        if echt is None:
+            sys.modules.pop("pyaudio", None)
+        else:
+            sys.modules["pyaudio"] = echt
 
 
 class _FalschesPyAudio:

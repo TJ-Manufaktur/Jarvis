@@ -94,6 +94,20 @@ def ausgabe_moeglich(name):
     return True
 
 
+def ausgabe_oeffnen(pa, geraet, rate, kanaele):
+    """Ausgabestrom auf dem gewaehlten Geraet (None/leer = Windows-Standard; klappt es nicht, auch Standard)."""
+    import pyaudio
+
+    index = index_finden(pa, geraet, eingang=False)
+    optionen = dict(format=pyaudio.paInt16, channels=kanaele, rate=rate, output=True, frames_per_buffer=1024)
+    if index is not None:
+        try:
+            return pa.open(output_device_index=index, **optionen)
+        except Exception as e:
+            print(f"Ausgabe '{geraet}' laesst sich nicht oeffnen ({e}), nehme den Windows-Standard.")
+    return pa.open(**optionen)
+
+
 def pcm_abspielen(daten, rate, kanaele, geraet, stopp=None, beim_start=None, faktor=None):
     """Spielt 16-bit-PCM auf dem gewaehlten Geraet. stopp: threading.Event zum Abbrechen.
     faktor: Funktion -> Lautstaerke 0..1 (fuer das Leiserdrehen, waehrend Jarvis zuhoert)."""
@@ -101,13 +115,7 @@ def pcm_abspielen(daten, rate, kanaele, geraet, stopp=None, beim_start=None, fak
 
     pa = pyaudio.PyAudio()
     try:
-        index = index_finden(pa, geraet, eingang=False)
-        optionen = dict(format=pyaudio.paInt16, channels=kanaele, rate=rate, output=True, frames_per_buffer=1024)
-        try:
-            strom = pa.open(output_device_index=index, **optionen) if index is not None else pa.open(**optionen)
-        except Exception as e:
-            print(f"Ausgabe '{geraet}' laesst sich nicht oeffnen ({e}), nehme den Windows-Standard.")
-            strom = pa.open(**optionen)
+        strom = ausgabe_oeffnen(pa, geraet, rate, kanaele)
         try:
             block = 2048 * kanaele
             if beim_start:

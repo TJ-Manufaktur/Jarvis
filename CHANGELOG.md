@@ -1,5 +1,10 @@
 # Änderungen
 
+## 1.14.1
+- Radio und Podcasts spielen jetzt direkt in Jarvis (MP3, OGG, FLAC) – auch ohne Windows Media Player und auf dem gewählten Ausgabegerät
+- Sender im AAC-Format laufen weiter über den Windows Media Player, bei der Senderwahl werden MP3-Streams bevorzugt
+- Einschlafgeräusche laufen ebenfalls direkt in Jarvis
+
 ## 1.14.0
 - Neu: Internetradio ohne Konto – „Spiel 1LIVE im Radio“, „Spiel Radio“, „Was läuft gerade?“, eigene Lieblingssender in den Einstellungen
 - Neu: Podcasts – „Spiel den Podcast …“ spielt die neueste Folge

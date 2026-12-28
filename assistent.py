@@ -28,7 +28,7 @@ import customtkinter as ctk
 from tkinter import filedialog, messagebox
 
 APP_NAME = "Jarvis"
-APP_VERSION = "1.14.0"
+APP_VERSION = "1.14.1"
 
 
 def ressource(name):
@@ -4010,7 +4010,8 @@ class App(ctk.CTk):
             if aktion == "podcast":
                 self.status(f"Suche Podcast {daten['name']} ...")
                 folge = medien.podcast_suchen(daten["name"])
-                spieler.abspielen(folge["url"], {"art": "podcast", "name": folge["podcast"], "titel": folge["titel"]}, laut)
+                spieler.abspielen(folge["url"], {"art": "podcast", "name": folge["podcast"], "titel": folge["titel"]}, laut,
+                                  geraet=ausgabe_geraet())
                 self._spotify_pausieren()
                 return f"Hier ist die neueste Folge von {folge['podcast']}: {folge['titel']}."
             if aktion == "radio":
@@ -4018,7 +4019,7 @@ class App(ctk.CTk):
                 name = daten.get("sender") or cfg.get("radio_letzter") or next(iter(favoriten), "") or "1LIVE"
                 self.status(f"Suche Sender {name} ...")
                 sender = medien.sender_suchen(name, favoriten)
-                spieler.abspielen(sender["url"], {"art": "radio", "name": sender["name"]}, laut)
+                spieler.abspielen(sender["url"], {"art": "radio", "name": sender["name"]}, laut, geraet=ausgabe_geraet())
                 self._spotify_pausieren()
                 neu = load_config()
                 neu["radio_letzter"] = sender["name"]
@@ -5166,8 +5167,9 @@ class EinstellungsFenster(ctk.CTkToplevel):
 
         auswahl("mikrofon_geraet", "Welches Mikrofon Jarvis nutzt", eingaenge)
         auswahl("ausgabe_geraet", "Wo Jarvis spricht (Lautsprecher oder Kopfhoerer)", ausgaenge)
-        hinweis = ("Gilt fuer Stimme, Signaltoene, Wecker und Einschlafgeraeusche. Radio und Podcasts laufen immer ueber "
-                   "das Windows-Standardgeraet. Ist das gewaehlte Geraet nicht angesteckt, nimmt Jarvis den Windows-Standard.")
+        hinweis = ("Gilt fuer Stimme, Signaltoene, Wecker, Einschlafgeraeusche und die meisten Radiosender und Podcasts "
+                   "(Sender im AAC-Format laufen ueber den Windows-Standard). Ist das gewaehlte Geraet nicht angesteckt, "
+                   "nimmt Jarvis den Windows-Standard.")
         if not audiogeraete.ausgabe_moeglich("test"):
             hinweis += " Fuer ein eigenes Ausgabegeraet fehlt das Paket miniaudio - bis dahin spricht Jarvis ueber den Standard."
         ctk.CTkLabel(rahmen, text=hinweis, text_color="gray", anchor="w", justify="left", wraplength=480

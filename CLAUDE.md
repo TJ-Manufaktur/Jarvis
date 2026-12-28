@@ -18,8 +18,9 @@ Persönlicher KI-Desktop-Assistent für Windows (nur privater Gebrauch). Sprache
 - `persoenlichkeit.py` – Charaktere (`CHARAKTERE`), Regler-Texte, Gedächtnis (Fakten mit Kategorie) und automatisches Lernen.
 - `alltag.py` – Timer/Wecker/Erinnerungen (`Planer`), Wetter (Open-Meteo), Nachrichten (RSS), Listen, PC-Steuerung, Systemstatus, Dolmetscher-Hilfen; `alltag_test.py` testet ohne Internet.
 - `medien.py` – Radio (radio-browser.info + Favoriten), neueste Podcast-Folge (Apple-Verzeichnis + RSS), Einschlafgeraeusche
-  (lokal per numpy erzeugt, `%LOCALAPPDATA%\Jarvis\klaenge`), Spieler als unsichtbarer PowerShell-MediaPlayer-Prozess
-  (Adresse nur per Umgebungsvariable, endet mit Jarvis). Sleep-Timer und `medien_ausfuehren` in `App`.
+  (lokal per numpy erzeugt, `%LOCALAPPDATA%\Jarvis\klaenge`). Abspielen zuerst intern (`StromSpieler`: miniaudio + PyAudio,
+  MP3/OGG/FLAC, gewaehltes Geraet), sonst unsichtbarer PowerShell-Prozess mit WMPlayer.OCX (AAC; Adresse nur per
+  Umgebungsvariable, endet mit Jarvis). Sleep-Timer und `medien_ausfuehren` in `App`.
 - `schnell.py` – Antworten ohne KI: Rechnen (ast, kein eval), Umrechnen, Waehrung (Frankfurter/EZB), Weltzeit, Datum, Feiertage
   mit Bundesland. `medien_test.py` testet Medien, schnelle Antworten, benannte Timer und Routinen ohne Internet.
 - Routinen: Einstellung `routinen` (pro Profil, nur lokal), `routinen_lesen`/`routine_finden`/`routinen_verwalten`,
@@ -27,7 +28,7 @@ Persönlicher KI-Desktop-Assistent für Windows (nur privater Gebrauch). Sprache
 - `audiogeraete.py` – Mikrofon und Ausgabegeraet waehlen (`mikrofon_geraet`, `ausgabe_geraet`, per Name gespeichert,
   MME-Geraeteliste, sonst Windows-Standard). Mikrofon immer ueber `mikro_oeffnen(pa, block)` oeffnen. Ausgabe auf dem
   Geraet: Stimme per miniaudio entpackt und ueber PyAudio, Toene ueber `piepton(...)`, Klaenge per `KlangSchleife`.
-  Radio/Podcasts bleiben auf dem Windows-Standard.
+  AAC-Radiosender (WMP-Weg) bleiben auf dem Windows-Standard.
 - `stimmprofile.py` – Sprechererkennung (CAM++ über sherpa-onnx, Modell in `modelle/`), Profile mit persönlichen Einstellungen (`PERSOENLICHE_EINSTELLUNGEN`). Einstellungen immer über `config_speichern(cfg)` speichern (beachtet das aktive Profil), Gedächtnis über `gedaechtnis_laden(profil)`.
 - `kalender.py` – Kalender pro Stimmprofil (`kalender_obj(pid)`, Ordner `%LOCALAPPDATA%\Jarvis\kalender\<profil>`):
   Google (OAuth Desktop mit PKCE, Zugangsdatei `google_client.json` für alle Profile), Apple/iCloud (CalDAV, App-Passwort mit DPAPI),
