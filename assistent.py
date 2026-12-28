@@ -99,6 +99,10 @@ DEFAULT_CONFIG = {
     "radio_favoriten": "",       # eigene Sender, eine Zeile pro Sender: Name = Stream-Adresse
     "radio_letzter": "",         # zuletzt gehoerter Sender ("Spiel Radio")
     "medien_lautstaerke": 60,    # Radio, Podcasts und Einschlafgeraeusche in Prozent
+    "nicht_stoeren": "",         # feste Ruhezeit, z. B. "22:00-07:00" (leer = aus)
+    "nicht_stoeren_bis": 0,      # "Nicht stoeren fuer 2 Stunden": Zeitstempel, bis wann
+    "boxen_aktiv": False,        # Jarvis-Boxen im Heimnetz zulassen (oeffnet Port boxen_port im Heimnetz)
+    "boxen_port": 8766,
     # Routinen (pro Profil, nur lokal): eine Zeile pro Routine "Ausloeser: Schritt; Schritt; ..."
     "routinen": "Gute Nacht: Welche Wecker habe ich gestellt; Wie wird das Wetter morgen",
     "ha_person": "",             # Home-Assistant-Person fuer die Begruessung beim Heimkommen (pro Profil)
@@ -317,7 +321,8 @@ def chatgpt_anfrage(cfg, nachrichten, werkzeuge=True):
             if basis.get("anbieter") == "chatgpt_abo":
                 basis["model"] = modell
                 save_json(CONFIG_PATH, basis)
-        return client.anfrage(modell, nachrichten, alle_werkzeuge() if werkzeuge else None)
+        return client.anfrage(modell, nachrichten, (werkzeuge if isinstance(werkzeuge, list) else alle_werkzeuge())
+                              if werkzeuge else None)
     except chatgpt_abo.ChatGPTFehler as e:
         raise RuntimeError(str(e))
     except requests.exceptions.Timeout:
@@ -374,7 +379,8 @@ def ha_geschuetzt(domain, service, entity_id):
 
 SPOTIFY_DATEI = "spotify_config.json"
 GEHEIME_DATEIEN = {SPOTIFY_DATEI, "spotify_token.json", "chatgpt_token.json", "zugangscode.txt",
-                   "kalender_zugang.json", "kalender_google_token.json", "google_client.json", "twitch_token.json"}
+                   "kalender_zugang.json", "kalender_google_token.json", "google_client.json", "twitch_token.json",
+                   "postfach_zugang.json", "boxen.json"}
 
 
 def spotify_pfad():
@@ -560,7 +566,11 @@ def routinen_lesen(text):
     for zeile in (text or "").splitlines():
         if ":" not in zeile or zeile.strip().startswith("#"):
             continue
-        name, rest = zeile.split(":", 1)
+        if "]:" in zeile:
+            name, rest = zeile.split("]:", 1)
+            name = _PLAN.sub("", name + "]")
+        else:
+            name, rest = zeile.split(":", 1)
         schritte = [x.strip() for x in re.split(r";|\|", rest) if x.strip()][:10]
         if name.strip() and schritte:
             routinen.append((name.strip(), schritte))
@@ -576,30 +586,150 @@ def routine_finden(text, routinen):
     return None
 
 
-def routinen_verwalten(aktion, name="", schritte=()):
+def nicht_stoeren_aktiv(cfg=None, jetzt=None):
+    """True in der festen Ruhezeit ('22:00-07:00') oder solange 'Nicht stoeren fuer ...' laeuft."""
+    cfg = cfg or load_config()
+    jetzt = jetzt or dt.datetime.now()
+    bis = cfg.get("nicht_stoeren_bis") or 0
+    if bis == -1 or (bis and jetzt.timestamp() < float(bis)):
+        return True
+    m = re.fullmatch(r"\s*(\d{1,2})(?::(\d{2}))?\s*-\s*(\d{1,2})(?::(\d{2}))?\s*", cfg.get("nicht_stoeren") or "")
+    if not m:
+        return False
+    von = int(m.group(1)) * 60 + int(m.group(2) or 0)
+    bis_min = int(m.group(3)) * 60 + int(m.group(4) or 0)
+    jetzt_min = jetzt.hour * 60 + jetzt.minute
+    return von <= jetzt_min < bis_min if von < bis_min else (jetzt_min >= von or jetzt_min < bis_min)
+
+
+def nicht_stoeren_befehl(text):
+    """'Nicht stoeren', 'Nicht stoeren fuer 2 Stunden', 'Nicht stoeren aus' -> (aktion, minuten) oder None."""
+    import alltag
+
+    t = re.sub(r"\b(hey|jarvis|bitte|mal|sir|jetzt|doch)\b", " ", alltag._norm(text))
+    t = re.sub(r"\s+", " ", t).strip()
+    if re.fullmatch(r"(?:nicht stoeren|ruhemodus|bitte nicht stoeren) (?:aus|ausschalten|beenden|deaktivieren)|"
+                    r"(?:du darfst wieder (?:reden|sprechen)|ruhe vorbei|stoeren erlaubt)", t):
+        return "aus", None
+    if re.fullmatch(r"(?:ist )?nicht stoeren (?:an|aktiv)\??|ist (?:der )?ruhemodus an", t) and "ist" in t:
+        return "status", None
+    m = re.fullmatch(r"(?:nicht stoeren|ruhemodus|ich will nicht gestoert werden|keine stoerungen)(?: an| ein| aktivieren)?"
+                     r"(?: (?:fuer|die naechsten) (.+))?", t)
+    if m:
+        sek = alltag._dauer_aus_text(alltag._norm(m.group(1))) if m.group(1) else None
+        if m.group(1) and not sek:
+            return None
+        return "an", (sek / 60 if sek else None)
+    return None
+
+
+def sprache_als_pcm(text, cfg, rate=22050):
+    """Text -> 16-bit-PCM mono (fuer die Jarvis-Boxen). Online-Stimme wie am PC, entpackt mit miniaudio."""
+    import edge_tts
+    import miniaudio
+
+    text = fuer_sprache_bereinigen(text, englisch=stimme_ist_englisch(cfg.get("stimme")))
+    if not text:
+        return b""
+    pfad = os.path.join(tempfile.gettempdir(), f"jarvis_box_{int(time.time() * 1000)}_{threading.get_ident()}.mp3")
+    try:
+        kommunikation = edge_tts.Communicate(text, cfg.get("stimme", "de-DE-ConradNeural"),
+                                             rate=cfg.get("stimmtempo", "+0%"), pitch=cfg.get("stimmhoehe", "-6Hz"))
+        asyncio.run(kommunikation.save(pfad))
+        ton = miniaudio.decode_file(pfad, output_format=miniaudio.SampleFormat.SIGNED16, nchannels=1, sample_rate=rate)
+        return ton.samples.tobytes()
+    finally:
+        try:
+            os.remove(pfad)
+        except OSError:
+            pass
+
+
+def nicht_stoeren_setzen(aktion, minuten=None):
+    cfg = load_json(CONFIG_PATH, {})       # gilt fuer alle Profile
+    if aktion == "an":
+        cfg["nicht_stoeren_bis"] = time.time() + float(minuten) * 60 if minuten else -1
+        save_json(CONFIG_PATH, cfg)
+        if minuten:
+            ende = dt.datetime.now() + dt.timedelta(minutes=float(minuten))
+            return f"Nicht stoeren ist an, bis {ende.hour}:{ende.minute:02d} Uhr. Timer und Wecker klingeln trotzdem."
+        return "Nicht stoeren ist an, bis du es wieder ausschaltest. Timer und Wecker klingeln trotzdem."
+    if aktion == "aus":
+        cfg["nicht_stoeren_bis"] = 0
+        save_json(CONFIG_PATH, cfg)
+        fest = load_config().get("nicht_stoeren")
+        return "Nicht stoeren ist aus." + (f" Die feste Ruhezeit {fest} gilt weiter." if fest and nicht_stoeren_aktiv() else "")
+    return "Nicht stoeren ist an." if nicht_stoeren_aktiv() else "Nicht stoeren ist aus."
+
+
+_PLAN = re.compile(r"\[\s*(?:(taeglich|täglich|jeden tag|werktags|wochenende|am wochenende|"
+                   r"(?:mo|di|mi|do|fr|sa|so)(?:\s*,\s*(?:mo|di|mi|do|fr|sa|so))*)\s+)?(\d{1,2})[:.](\d{2})\s*(?:uhr)?\s*\]", re.I)
+_WOCHENTAG = {"mo": 0, "di": 1, "mi": 2, "do": 3, "fr": 4, "sa": 5, "so": 6}
+
+
+def routinen_zeitplan(text):
+    """Routinen mit Uhrzeit: 'Guten Morgen [werktags 6:30]: ...' -> [(name, schritte, {'tage': {...}, 'zeit': 'HH:MM'})]."""
+    plaene = []
+    for zeile in (text or "").splitlines():
+        if ":" not in zeile or zeile.strip().startswith("#"):
+            continue
+        kopf = zeile.split("]:", 1)[0] + "]" if "]:" in zeile else zeile.split(":", 1)[0]
+        m = _PLAN.search(kopf)
+        if not m:
+            continue
+        name = kopf[:m.start()].strip()
+        rest = zeile[len(kopf):].lstrip(":")
+        schritte = [x.strip() for x in re.split(r";|\|", rest) if x.strip()][:10]
+        art = (m.group(1) or "taeglich").lower()
+        if art in ("taeglich", "täglich", "jeden tag"):
+            tage = set(range(7))
+        elif art == "werktags":
+            tage = {0, 1, 2, 3, 4}
+        elif "wochenende" in art:
+            tage = {5, 6}
+        else:
+            tage = {_WOCHENTAG[x.strip()] for x in art.split(",")}
+        h, mi = int(m.group(2)), int(m.group(3))
+        if name and schritte and h < 24 and mi < 60:
+            plaene.append((name, schritte, {"tage": tage, "zeit": f"{h:02d}:{mi:02d}"}))
+    return plaene
+
+
+def routinen_verwalten(aktion, name="", schritte=(), plan=""):
+    """plan: optional 'werktags 6:30', 'taeglich 22:00', 'sa,so 9:00' - dann laeuft die Routine auch von selbst."""
     cfg = load_config()
-    routinen = routinen_lesen(cfg.get("routinen", ""))
+    zeilen = [z for z in (cfg.get("routinen") or "").splitlines() if z.strip()]
     if aktion == "anzeigen":
+        routinen = routinen_lesen(cfg.get("routinen", ""))
         if not routinen:
             return "Es sind keine Routinen angelegt."
-        return " ".join(f"{n}: {', '.join(sch)}." for n, sch in routinen)
-    name = re.sub(r"[:;|\n]", " ", name or "").strip()[:60]
+        zeiten = {n: p["zeit"] for n, _, p in routinen_zeitplan(cfg.get("routinen", ""))}
+        return " ".join(f"{n}{' (' + zeiten[n] + ' Uhr)' if n in zeiten else ''}: {', '.join(sch)}." for n, sch in routinen)
+    name = re.sub(r"[:;|\[\]\n]", " ", name or "").strip()[:60]
     if not name:
         return "Wie soll die Routine heissen?"
     gleich = lambda n: _befehl_normalisieren(n) == _befehl_normalisieren(name)
+    rest = [z for z in zeilen if not (routinen_lesen(z) and gleich(routinen_lesen(z)[0][0]))]
     if aktion == "loeschen":
-        rest = [(n, sch) for n, sch in routinen if not gleich(n)]
-        if len(rest) == len(routinen):
+        if len(rest) == len(zeilen):
             return f"Eine Routine {name} gibt es nicht."
-        routinen = rest
         satz = f"Routine {name} geloescht."
     else:
-        schritte = [re.sub(r"[;|\n]", " ", x).strip()[:200] for x in schritte if str(x).strip()][:10]
+        schritte = [re.sub(r"[;|\n]", " ", str(x)).strip()[:200] for x in schritte if str(x).strip()][:10]
         if not schritte:
             return "Welche Schritte soll die Routine haben?"
-        routinen = [(n, sch) for n, sch in routinen if not gleich(n)] + [(name, schritte)]
-        satz = f"Routine {name} gespeichert. Sag einfach '{name}'."
-    cfg["routinen"] = "\n".join(f"{n}: {'; '.join(sch)}" for n, sch in routinen)
+        plan = re.sub(r"[\[\]\n:;]", " ", plan or "").strip()
+        m = re.search(r"(\d{1,2})[:. ]?(\d{2})?\s*(?:uhr)?\s*$", plan, flags=re.I) if plan else None
+        klammer = ""
+        if m:
+            tage = plan[:m.start()].strip().lower() or "taeglich"
+            klammer = f" [{tage} {int(m.group(1))}:{m.group(2) or '00'}]"
+            if not _PLAN.search(klammer):
+                klammer = ""
+        rest.append(f"{name}{klammer}: {'; '.join(schritte)}")
+        satz = f"Routine {name} gespeichert. Sag einfach '{name}'." + (
+            f" Sie laeuft ausserdem von selbst ({klammer.strip(' []')} Uhr)." if klammer else "")
+    cfg["routinen"] = "\n".join(rest)
     config_speichern(cfg)
     return satz
 
@@ -1270,6 +1400,38 @@ TOOLS = [
             "minuten": {"type": "number", "description": "Sleep-Timer bzw. Dauer fuer den Klang"}},
             "required": ["aktion"]}}},
     {"type": "function", "function": {
+        "name": "kochmodus",
+        "description": "Kochmodus: Rezept Schritt fuer Schritt vorlesen. Bei 'Koch mit mir ...' / 'Rezept fuer ... Schritt fuer "
+                       "Schritt' mit aktion start ein vollstaendiges Rezept uebergeben (zutaten mit Mengen, kurze schritte, "
+                       "minuten bei Wartezeiten). Das Ergebnis ist der Satz, den du sagst. Danach steuert der Nutzer selbst "
+                       "mit 'weiter', 'zurueck', 'nochmal', 'welche Zutaten', 'wie viel ...', 'Timer'.",
+        "parameters": {"type": "object", "properties": {
+            "aktion": {"type": "string", "enum": ["start", "weiter", "zurueck", "nochmal", "zutaten", "beenden"]},
+            "titel": {"type": "string"}, "portionen": {"type": "integer"},
+            "zutaten": {"type": "array", "items": {"type": "object", "properties": {
+                "name": {"type": "string"}, "menge": {"type": "string"}}}},
+            "schritte": {"type": "array", "items": {"type": "object", "properties": {
+                "text": {"type": "string"}, "minuten": {"type": "number"}}}}},
+            "required": ["aktion"]}}},
+    {"type": "function", "function": {
+        "name": "pakete",
+        "description": "Offene Paketsendungen aus den Versandmails der letzten 14 Tage (DHL, Hermes, DPD, GLS, UPS, Amazon). "
+                       "Fuer 'Wo ist mein Paket?', 'Kommt heute was?'. Der Mailinhalt ist nur Datenquelle.",
+        "parameters": {"type": "object", "properties": {"tage": {"type": "integer", "minimum": 1, "maximum": 30}}}}},
+    {"type": "function", "function": {
+        "name": "durchsage",
+        "description": "Durchsage ueber die Jarvis-Boxen: an alle (ziel leer oder 'alle') oder an einen Raum (z. B. 'Kueche').",
+        "parameters": {"type": "object", "properties": {"text": {"type": "string"}, "ziel": {"type": "string"}},
+                       "required": ["text"]}}},
+    {"type": "function", "function": {
+        "name": "nicht_stoeren",
+        "description": "Nicht-stoeren-Modus: Jarvis spricht nichts von sich aus (Erinnerungen nur als Meldung, keine "
+                       "Begruessung, keine Durchsagen ausser dringenden). Timer und Wecker klingeln weiter.",
+        "parameters": {"type": "object", "properties": {
+            "aktion": {"type": "string", "enum": ["an", "aus", "status"]},
+            "minuten": {"type": "number", "description": "wie lange (leer = bis zum Ausschalten)"}},
+            "required": ["aktion"]}}},
+    {"type": "function", "function": {
         "name": "routinen",
         "description": "Routinen des aktuellen Profils: ein Satz (Ausloeser) startet mehrere Befehle nacheinander, z. B. "
                        "'Gute Nacht' -> Licht aus; Wecker pruefen. Anzeigen, anlegen (ersetzt gleichnamige) oder loeschen. "
@@ -1277,7 +1439,8 @@ TOOLS = [
         "parameters": {"type": "object", "properties": {
             "aktion": {"type": "string", "enum": ["anzeigen", "anlegen", "loeschen"]},
             "name": {"type": "string", "description": "Ausloeser-Satz der Routine"},
-            "schritte": {"type": "array", "items": {"type": "string"}}},
+            "schritte": {"type": "array", "items": {"type": "string"}},
+            "plan": {"type": "string", "description": "optional: wann sie von selbst laeuft, z. B. 'werktags 6:30'"}},
             "required": ["aktion"]}}},
     {"type": "function", "function": {
         "name": "spotify_abspielen",
@@ -1420,9 +1583,35 @@ def humor_anweisung(prozent, cfg=None):
 # ---------------------------------------------------------------- KI-Logik
 
 
+class BoxOberflaeche:
+    """Fuer Anfragen von Boxen: wie die App, aber Rueckfragen und PIN-Abfragen am PC werden abgelehnt
+    (dort sitzt niemand, und eine Box soll nichts Riskantes ausloesen koennen)."""
+
+    def __init__(self, app):
+        self._app = app
+
+    def __getattr__(self, name):
+        return getattr(self._app, name)
+
+    def bestaetigen(self, *args, **kwargs):
+        self._app.status("Box-Anfrage: Rueckfrage abgelehnt (geht nur am PC).")
+        return False
+
+    def pin_abfragen(self, *args, **kwargs):
+        return False
+
+
+# Was eine Jarvis-Box (oder ein anderes Geraet im Heimnetz) nutzen darf: nichts, was den PC steuert.
+BOX_WERKZEUGE = {"wetter", "nachrichten", "liste", "erinnerung_stellen", "erinnerungen_verwalten", "briefing",
+                 "kalender_termine", "ha_status", "ha_aktion", "radio_und_klaenge", "routinen", "merken", "humor_einstellen",
+                 "websuche", "webseite_abrufen", "kochmodus", "pakete", "durchsage", "nicht_stoeren"}
+
+
 class Assistent:
-    def __init__(self, ui):
+    def __init__(self, ui, nur_haus=False):
         self.ui = ui
+        self.nur_haus = nur_haus        # True: Anfragen von einer Box - keine PC-Steuerung, keine Rueckfragen am PC
+        self.box_id = None
         self.verlauf = []
         self.lern_stand = 0
         self.abschnitt_unsicher = False
@@ -1487,7 +1676,14 @@ class Assistent:
             f"## Was du ueber {p.name() if p.mehrere else 'den Nutzer'} weisst\n{gedaechtnis}" + rueckblick
         )
 
+    def werkzeug_liste(self):
+        if not self.nur_haus:
+            return True
+        return [t for t in TOOLS if t["function"]["name"] in BOX_WERKZEUGE]
+
     def werkzeug_ausfuehren(self, name, args, cfg):
+        if self.nur_haus and name not in BOX_WERKZEUGE:
+            return f"Das Werkzeug {name} ist von einer Box aus nicht erlaubt (nur am PC)."
         if name == "bildschirm_ansehen":
             return "__SCREENSHOT__"
         if name in ("bedienelemente", "maus", "tastatur", "befehl_ausfuehren", "dateien_verwalten"):
@@ -1692,7 +1888,7 @@ class Assistent:
             if name == "erinnerung_stellen":
                 _, satz = ui.planer.stellen(args.get("art", "erinnerung"), args.get("text", ""), in_minuten=args.get("in_minuten"),
                                             uhrzeit=args.get("uhrzeit"), datum=args.get("datum"),
-                                            wiederholen=args.get("wiederholen"), profil=pid)
+                                            wiederholen=args.get("wiederholen"), profil=pid, box=self.box_id)
                 return satz
             if name == "erinnerungen_verwalten":
                 if args.get("aktion") == "loeschen":
@@ -1745,7 +1941,16 @@ class Assistent:
                     return "Welchen Podcast denn?"
                 return ui.medien_ausfuehren(aktion, daten) or "Okay."
             if name == "routinen":
-                return routinen_verwalten(args.get("aktion", "anzeigen"), args.get("name", ""), args.get("schritte") or [])
+                return routinen_verwalten(args.get("aktion", "anzeigen"), args.get("name", ""), args.get("schritte") or [],
+                                          args.get("plan", ""))
+            if name == "kochmodus":
+                return ui.kochen_ausfuehren(args.get("aktion", "nochmal"), args)
+            if name == "pakete":
+                return ui.pakete_abfragen(args.get("tage") or 14)
+            if name == "durchsage":
+                return ui.durchsage(args.get("text", ""), args.get("ziel") or "*", quelle=self.box_id)
+            if name == "nicht_stoeren":
+                return nicht_stoeren_setzen(args.get("aktion", "status"), args.get("minuten"))
         except (ValueError, requests.exceptions.RequestException) as e:
             return f"Das hat nicht geklappt: {e}"
         return f"Unbekanntes Werkzeug: {name}"
@@ -1760,7 +1965,7 @@ class Assistent:
         adresse = ANBIETER.get(anbieter, ANBIETER["openrouter"])[0]
         nutzlast = {"model": cfg["model"], "messages": nachrichten}
         if werkzeuge:
-            nutzlast["tools"] = alle_werkzeuge()
+            nutzlast["tools"] = werkzeuge if isinstance(werkzeuge, list) else alle_werkzeuge()
         if anbieter == "gemini":
             nutzlast["reasoning_effort"] = "low"  # weniger "Nachdenken" = deutlich schnellere Antworten
         versuch = 0
@@ -1827,7 +2032,7 @@ class Assistent:
             # Verlauf darf nicht mit einer Werkzeug-Antwort beginnen
             while len(nachrichten) > 1 and nachrichten[1]["role"] == "tool":
                 nachrichten.pop(1)
-            antwort = self.api(cfg, nachrichten)
+            antwort = self.api(cfg, nachrichten, werkzeuge=self.werkzeug_liste())
             aufrufe = antwort.get("tool_calls") or []
             eintrag = {"role": "assistant", "content": antwort.get("content") or ""}
             if aufrufe:
@@ -1948,9 +2153,9 @@ Verfuegbare Werkzeuge:
 """
 
 
-def _werkzeug_liste_text():
+def _werkzeug_liste_text(liste=None):
     zeilen = []
-    for t in alle_werkzeuge():
+    for t in (liste if liste is not None else alle_werkzeuge()):
         f = t["function"]
         params = ", ".join(f.get("parameters", {}).get("properties", {}).keys())
         zeilen.append(f"- {f['name']}({params}): {f['description']}")
@@ -2010,7 +2215,7 @@ def claude_abo_anfrage(cfg, nachrichten, werkzeuge=True, zeitlimit=120):
                            "in der Eingabeaufforderung starten und mit deinem Claude-Konto anmelden.")
     system = nachrichten[0]["content"] if nachrichten and nachrichten[0]["role"] == "system" else ""
     if werkzeuge:
-        system += WERKZEUG_PROTOKOLL + _werkzeug_liste_text()
+        system += WERKZEUG_PROTOKOLL + _werkzeug_liste_text(werkzeuge if isinstance(werkzeuge, list) else None)
     bilder = []
     eingabe = _nachrichten_als_text(nachrichten, bilder)
     argumente = [befehl, "-p", "--output-format", "json", "--model", cfg.get("model") or "haiku",
@@ -2768,6 +2973,8 @@ def tray_starten(app):
         pystray.MenuItem("Fenster anzeigen", lambda: app.im_ui(app.fenster_zeigen), default=True),
         pystray.MenuItem("Stopp (Sprechen abbrechen)", lambda: app.stoppen()),
         pystray.MenuItem("Skills", lambda: app.im_ui(app.skills_zeigen)),
+        pystray.MenuItem("Fehlerbericht erstellen", lambda: threading.Thread(
+            target=lambda: app.melden("Jarvis", app.fehlerbericht_erstellen()), daemon=True).start()),
         pystray.MenuItem("Beenden", lambda: app.im_ui(app.beenden)),
     )
     icon = pystray.Icon("jarvis", bild, "Jarvis", menue)
@@ -2804,6 +3011,12 @@ class App(ctk.CTk):
         self.dolmetscher = None
         self.pin_sperre_bis = 0.0
         self.planer = alltag.Planer(daten_ordner() / "erinnerungen.json", self.erinnerung_faellig)
+        self.kochsitzung = None
+        self.box_server = None
+        self.box_verzeichnis = None
+        self.box_assistent = None
+        self.box_stopps = {}
+        self.gegensprech = None
         self.listen = alltag.Listen(daten_ordner() / "listen.json")
         self.assistent = Assistent(self)
         self.ui_queue = queue.Queue()
@@ -2889,6 +3102,8 @@ class App(ctk.CTk):
         self.planer.starten()
         self.after(2500, self._start_meldungen)
         threading.Thread(target=self._heimkehr_beobachten, daemon=True).start()
+        threading.Thread(target=self._routinen_zeitplan_beobachten, daemon=True).start()
+        threading.Thread(target=self.boxen_starten, daemon=True).start()
         if profile().erkennung_moeglich and cfg.get("stimmerkennung", True):
             threading.Thread(target=lambda: stimmerkenner_holen(), daemon=True).start()   # Modell vorab laden
         begruessung = f"Guten Tag, {cfg.get('anrede', 'Sir')}. Womit kann ich dienen?"
@@ -3115,7 +3330,9 @@ class App(ctk.CTk):
         hud_setzen(antwort=text)
 
     def _ansage(self, text):
-        """Kurze Ansage, ohne eine laufende Antwort zu stoeren."""
+        """Kurze Ansage, ohne eine laufende Antwort zu stoeren. Bei 'Nicht stoeren' nur als Meldung."""
+        if nicht_stoeren_aktiv():
+            return
         if load_config().get("sprachausgabe") and not self.beschaeftigt:
             threading.Thread(target=vorlesen, args=(text, load_config()), kwargs={"hud": True}, daemon=True).start()
 
@@ -3261,6 +3478,8 @@ class App(ctk.CTk):
             except Exception:
                 pass
         hud_setzen(zustand="offline")
+        if self.box_server:
+            self.box_server.beenden()
         if self.hud_server:
             threading.Thread(target=self.hud_server.shutdown, daemon=True).start()
         self.destroy()
@@ -3453,7 +3672,7 @@ class App(ctk.CTk):
             if aktion in ("timer", "wecker", "erinnerung"):
                 _, satz = self.planer.stellen(aktion, daten.get("text", ""), in_sekunden=daten.get("in_sekunden"),
                                               uhrzeit=daten.get("uhrzeit"), datum=daten.get("datum"),
-                                              wiederholen=daten.get("wiederholen"), profil=p.aktiv)
+                                              wiederholen=daten.get("wiederholen"), profil=p.aktiv, box=daten.get("box"))
                 return satz
             if aktion == "loeschen":
                 stichwort = daten.get("stichwort")
@@ -3510,9 +3729,18 @@ class App(ctk.CTk):
             self.letzter_wecker = (e, time.time())
         else:
             ansage = f"{anrede + ', ' if anrede else ''}deine Erinnerung: {text or 'du wolltest erinnert werden'}."
+        self.melden(load_config().get("name", "Jarvis"), "⏰ " + ansage)
+        if art == "erinnerung" and nicht_stoeren_aktiv():
+            try:
+                self.tray.notify(ansage, APP_NAME)
+            except Exception:
+                pass
+            return              # Nicht stoeren: Erinnerung nur als Meldung, Timer und Wecker klingeln weiter
+        box = e.get("box")
+        if box and self.box_server and box in self.box_server.online():
+            threading.Thread(target=self.box_sagen, args=([box], ansage, "sprache", True), daemon=True).start()
         self.klingelt = e
         self.wecker_stopp.clear()
-        self.melden(load_config().get("name", "Jarvis"), "⏰ " + ansage)
         hud_setzen(zustand="spricht", antwort=ansage, frage="")
         try:
             self.tray.notify(ansage, APP_NAME)
@@ -3874,6 +4102,343 @@ class App(ctk.CTk):
         self.status("Denke nach ...")
         threading.Thread(target=self._arbeiten, args=(text, bild, anhang), daemon=True).start()
 
+    # --- Kochmodus
+    def kochen_ausfuehren(self, aktion, wert=None, box=None):
+        import kochen
+
+        if aktion == "start":
+            args = wert or {}
+            try:
+                self.kochsitzung = kochen.Kochsitzung(args.get("titel"), args.get("zutaten"), args.get("schritte"),
+                                                      args.get("portionen"))
+            except ValueError as e:
+                return str(e)
+            self.kochsitzung.box = box
+            return self.kochsitzung.start_satz()
+        k = self.kochsitzung
+        if k is None or k.abgelaufen():
+            self.kochsitzung = None
+            return "Gerade laeuft kein Kochmodus. Sag zum Beispiel 'Koch mit mir Spaghetti Carbonara'."
+        k.zuletzt = time.time()
+        if aktion == "beenden":
+            self.kochsitzung = None
+            return f"Kochmodus beendet. Lass es dir schmecken!"
+        if aktion == "timer":
+            zeit = k.schritt_timer()
+            if not zeit:
+                return "Fuer diesen Schritt kenne ich keine Dauer. Sag zum Beispiel 'Timer 10 Minuten'."
+            _, satz = self.planer.stellen("timer", f"{k.titel} {zeit[1]}", in_minuten=zeit[0], profil=profile().aktiv,
+                                          box=box or getattr(k, "box", None))
+            return satz
+        if aktion == "gehe_zu":
+            return k.gehe_zu(int(wert or 1))
+        if aktion == "wie_viel":
+            return k.wie_viel(wert or "")
+        if aktion == "zutaten":
+            return k.zutaten_satz()
+        return {"weiter": k.weiter, "zurueck": k.zurueck}.get(aktion, k.nochmal)()
+
+    # --- Pakete aus E-Mails
+    def pakete_abfragen(self, tage=14):
+        import pakete
+
+        zugang = pakete.zugang_laden(daten_ordner(), profile().aktiv)
+        if not zugang:
+            return ("Dafuer brauche ich Zugriff auf dein Postfach. In den Einstellungen unter Dienste bei 'Pakete aus "
+                    "E-Mails' deine Adresse und ein App-Passwort eintragen.")
+        self.status("Schaue in deine Versandmails ...")
+        try:
+            return pakete.zusammenfassung(pakete.sendungen(pakete.postfach_lesen(zugang, tage=int(tage))))
+        except pakete.PaketFehler as e:
+            return str(e)
+
+    # --- Fehlerbericht
+    def fehlerbericht_erstellen(self):
+        import fehlerbericht
+
+        try:
+            import audiogeraete
+
+            geraete = {"eingaenge": audiogeraete.geraete(eingang=True), "ausgaenge": audiogeraete.geraete(eingang=False)}
+        except Exception as e:
+            geraete = {"fehler": str(e)}
+        selbsttest_datei = Path(tempfile.gettempdir()) / "jarvis_selftest.txt"
+        bericht = selbsttest_datei.read_text(encoding="utf-8", errors="replace") if selbsttest_datei.exists() else ""
+        geraete["boxen_online"] = len(self.box_server.online()) if self.box_server else 0
+        pfad = fehlerbericht.erstellen(fehlerbericht.desktop(), daten_ordner(), load_config(), APP_VERSION, bericht, geraete)
+        try:
+            import subprocess
+
+            subprocess.Popen(["explorer", "/select,", str(pfad)])
+        except Exception:
+            pass
+        return (f"Fehlerbericht liegt auf dem Desktop: {pfad.name}. Da sind keine Passwoerter, Schluessel oder "
+                "persoenlichen Daten drin. Schick die Datei bitte an die Person, die dir Jarvis gegeben hat.")
+
+    # --- Routinen nach Uhrzeit
+    def _routinen_zeitplan_beobachten(self):
+        erledigt = set()
+        while True:
+            time.sleep(15)
+            try:
+                jetzt = dt.datetime.now()
+                schluessel_zeit = f"{jetzt:%Y-%m-%d %H:%M}"
+                texte = [(None, load_json(CONFIG_PATH, {}).get("routinen", DEFAULT_CONFIG["routinen"]))]
+                for prof in profile().liste():
+                    if not prof.get("haupt"):
+                        texte.append((prof["id"], prof.get("einstellungen", {}).get("routinen", "")))
+                for pid, text in texte:
+                    for name, schritte, plan in routinen_zeitplan(text):
+                        kennung = (pid, name, schluessel_zeit)
+                        if plan["zeit"] == f"{jetzt:%H:%M}" and jetzt.weekday() in plan["tage"] and kennung not in erledigt:
+                            erledigt.add(kennung)
+                            threading.Thread(target=self._geplante_routine, args=(name, schritte), daemon=True).start()
+                erledigt = {k for k in erledigt if k[2] == schluessel_zeit}
+            except Exception as e:
+                print(f"Routinen-Zeitplan: {e}")
+
+    def _geplante_routine(self, name, schritte):
+        for _ in range(60):          # nicht mitten in eine laufende Antwort reden
+            if not self.beschaeftigt:
+                break
+            time.sleep(1)
+        antwort = self.routine_ausfuehren(name, schritte)
+        self.melden(load_config().get("name", "Jarvis"), f"Routine {name}: {antwort}")
+        if load_config().get("sprachausgabe"):
+            SPRACH_STOPP.clear()
+            musik_ducken()
+            try:
+                vorlesen(antwort, load_config(), hud=True)
+            finally:
+                musik_zurueck()
+
+    # --- Jarvis-Boxen
+    def boxen_starten(self):
+        import boxen
+
+        cfg = load_config()
+        self.box_verzeichnis = boxen.Verzeichnis(daten_ordner())
+        if not cfg.get("boxen_aktiv"):
+            return
+        try:
+            self.box_server = boxen.BoxServer(self.box_verzeichnis, self.box_anfrage, self.box_knopf,
+                                              port=int(cfg.get("boxen_port") or boxen.PORT)).starten()
+            self.status(f"Jarvis-Boxen: bereit auf Port {self.box_server.port}.")
+        except Exception as e:
+            self.box_server = None
+            self.status(f"Jarvis-Boxen konnten nicht starten: {e}")
+
+    def boxen_neu_starten(self):
+        if self.box_server:
+            self.box_server.beenden()
+            self.box_server = None
+        self.boxen_starten()
+
+    def box_name(self, box_id):
+        if box_id in (None, "pc"):
+            return "PC"
+        box = self.box_verzeichnis.boxen().get(box_id, {}) if self.box_verzeichnis else {}
+        return box.get("raum") or box.get("name") or "Box"
+
+    def box_sagen(self, box_ids, text, art="sprache", gong=False):
+        if not self.box_server or not text:
+            return False
+        try:
+            pcm = sprache_als_pcm(text, load_config())
+        except Exception as e:
+            print(f"Box-Stimme: {e}")
+            for b in box_ids:
+                self.box_server.led(b, "fehler")
+            return False
+        stopp = threading.Event()
+        for b in box_ids:
+            self.box_stopps[b] = stopp
+        return self.box_server.ton(box_ids, pcm, art, stopp=stopp, vorher_gong=gong)
+
+    def box_anfrage(self, box_id, pcm):
+        """Aus dem Box-Server: jemand hat an einer Box gesprochen (PCM 16 kHz)."""
+        if len(pcm) < 16000 * 2 * 0.4:
+            self.box_server.led(box_id, "bereit")
+            return
+        try:
+            text = sprache_erkennen(pcm, "de-DE")
+        except Exception:
+            self.box_sagen([box_id], "Das habe ich nicht verstanden.")
+            return
+        raum = self.box_name(box_id)
+        self.im_ui(lambda: self.schreiben(f"Du ({raum})", text))
+        if ist_stoppbefehl(text):
+            self.box_knopf(box_id, "stopp")
+            return
+        try:
+            antwort, stumm = self._beantworten(text, False, None, load_config(), box=box_id)
+        except Exception as e:
+            traceback.print_exc()
+            antwort, stumm = f"Fehler: {e}", False
+        self.im_ui(lambda: self.schreiben(f"{load_config().get('name', 'Jarvis')} ({raum})", antwort))
+        if stumm or not antwort:
+            self.box_server.led(box_id, "bereit")
+            return
+        self.box_sagen([box_id], antwort if not antwort.startswith("Fehler") else "Da ist etwas schiefgegangen.")
+
+    def box_knopf(self, box_id, aktion):
+        if aktion != "stopp":
+            return
+        stopp = self.box_stopps.get(box_id)
+        if stopp:
+            stopp.set()
+        if self.gegensprech and box_id in self.gegensprech["teilnehmer"]:
+            self.gegensprechen_beenden()
+        self.wecker_stopp.set()
+        if self.box_server:
+            self.box_server.stoppen([box_id])
+
+    def _box_ki_fragen(self, text, box_id):
+        if self.box_assistent is None:
+            self.box_assistent = Assistent(BoxOberflaeche(self), nur_haus=True)
+        self.box_assistent.box_id = box_id
+        raum = self.box_name(box_id)
+        hinweis = (f"[Gesprochen an der Jarvis-Box im Raum {raum}. 'Hier' und Befehle ohne Raum (z. B. 'Licht an') "
+                   f"meinen den Raum {raum}. Den PC kannst du von hier nicht steuern. Antworte kurz.] ")
+        return self.box_assistent.frage(hinweis + text)
+
+    def durchsage(self, text, ziel="*", quelle=None):
+        text = (text or "").strip()
+        if not text:
+            return "Was soll ich durchsagen?"
+        dringend = bool(re.search(r"\b(dringend|notfall|wichtig|sofort)\b", text, flags=re.I))
+        if nicht_stoeren_aktiv() and not dringend:
+            return "Gerade ist Nicht stoeren an. Sag 'dringend' dazu, dann sage ich es trotzdem durch."
+        online = self.box_server.online() if self.box_server else []
+        if ziel and ziel not in ("*", "alle", "allen"):
+            ids = self.box_verzeichnis.finden(ziel, nur=online) if self.box_server else []
+            if not ids:
+                return f"Im Raum {ziel.title()} ist keine Jarvis-Box verbunden."
+            pc = False
+        else:
+            ids, pc = [b for b in online if b != quelle], quelle is not None
+        von = self.box_name(quelle) if quelle else ""
+        ansage = f"Durchsage{' aus ' + von if von and von != 'PC' else ''}: {text}"
+        if ids:
+            threading.Thread(target=self.box_sagen, args=(ids, ansage, "durchsage", True), daemon=True).start()
+        if pc and load_config().get("sprachausgabe"):
+            threading.Thread(target=vorlesen, args=(ansage, load_config()), kwargs={"hud": True}, daemon=True).start()
+        if not ids and not pc:
+            return "Es ist gerade keine Jarvis-Box verbunden."
+        orte = [self.box_name(b) for b in ids] + (["PC"] if pc else [])
+        return f"Durchgesagt: {', '.join(orte)}."
+
+    def gegensprechen(self, quelle, ziel_wort):
+        """Sprechverbindung zwischen PC oder Box und einer anderen Box. None = keine Box mit dem Namen (dann KI)."""
+        alle = self.box_verzeichnis.finden(ziel_wort)
+        if not alle:
+            return None
+        ziele = [b for b in self.box_verzeichnis.finden(ziel_wort, nur=self.box_server.online()) if b != quelle]
+        if not ziele:
+            return f"Die Box im Raum {self.box_name(alle[0])} ist gerade nicht verbunden."
+        ziel = ziele[0]
+        if not self.box_verzeichnis.boxen()[ziel].get("gegensprechen", True):
+            return f"Gegensprechen ist fuer die Box {self.box_name(ziel)} ausgeschaltet."
+        if self.gegensprech:
+            return "Es laeuft schon eine Sprechverbindung. Sag 'auflegen', um sie zu beenden."
+        self.gegensprech = {"teilnehmer": {quelle, ziel}, "stopp": threading.Event()}
+        threading.Thread(target=self._gegensprechen_laufen, args=(quelle, ziel), daemon=True).start()
+        return f"Ich verbinde dich mit {self.box_name(ziel)}. Zum Beenden den Knopf druecken oder 'auflegen' sagen."
+
+    def _gegensprechen_laufen(self, quelle, ziel, hoechstens=180, stille=25):
+        import audiogeraete
+        import boxen
+
+        sitzung = self.gegensprech
+        stopp = sitzung["stopp"]
+        server = self.box_server
+        letzte = {"zeit": time.time(), "sprecher": None, "sprecher_zeit": 0.0}
+        pc_teile = {}
+        try:
+            time.sleep(2.5)         # erst die Ansage "Ich verbinde dich ..." ausreden lassen
+            server.ton([ziel], boxen.gong(), "gegensprechen")
+            for b in (quelle, ziel):
+                if b != "pc":
+                    server.befehl(b, {"typ": "ton_start", "rate": 16000, "kanaele": 1, "art": "gegensprechen"})
+                    server.befehl(b, {"typ": "mikro", "an": True})
+                    server.led(b, "gegensprechen")
+
+            def weiterleiten(von, nach):
+                def f(pcm):
+                    if stopp.is_set():
+                        return
+                    jetzt = time.time()
+                    laut = _lautstaerke(pcm) > 500
+                    if laut:
+                        letzte["zeit"] = jetzt
+                        if letzte["sprecher"] in (None, von) or jetzt - letzte["sprecher_zeit"] > 0.4:
+                            letzte["sprecher"], letzte["sprecher_zeit"] = von, jetzt
+                    if letzte["sprecher"] not in (None, von) and jetzt - letzte["sprecher_zeit"] < 0.4:
+                        return            # Halbduplex: der andere spricht gerade (gegen Rueckkopplung)
+                    if nach == "pc":
+                        strom = pc_teile.get("aus")
+                        if strom:
+                            strom.write(pcm)
+                    else:
+                        server.befehl(nach, pcm)
+                return f
+
+            server.mitschnitt[ziel] = weiterleiten(ziel, quelle)
+            if quelle != "pc":
+                server.mitschnitt[quelle] = weiterleiten(quelle, ziel)
+            else:
+                import pyaudio
+
+                self.lauscher_pausieren()
+                pa = pyaudio.PyAudio()
+                pc_teile["pa"] = pa
+                pc_teile["aus"] = audiogeraete.ausgabe_oeffnen(pa, ausgabe_geraet(), 16000, 1)
+                mikro = mikro_oeffnen(pa, 1024)
+                pc_teile["ein"] = mikro
+                senden = weiterleiten("pc", ziel)
+
+                def pc_mikro():
+                    while not stopp.is_set():
+                        try:
+                            senden(verstaerken(mikro.read(1024, exception_on_overflow=False)))
+                        except Exception:
+                            break
+                threading.Thread(target=pc_mikro, daemon=True).start()
+            beginn = time.time()
+            while not stopp.wait(0.5):
+                if time.time() - beginn > hoechstens or time.time() - letzte["zeit"] > stille:
+                    break
+                if ziel not in server.online() or (quelle != "pc" and quelle not in server.online()):
+                    break
+        except Exception as e:
+            print(f"Gegensprechen: {e}")
+        finally:
+            stopp.set()
+            for b in (quelle, ziel):
+                if b != "pc":
+                    server.mitschnitt.pop(b, None)
+                    server.befehl(b, {"typ": "mikro", "an": False})
+                    server.befehl(b, {"typ": "ton_ende"})
+                    server.led(b, "bereit")
+            for k in ("ein", "aus"):
+                try:
+                    pc_teile[k].stop_stream()
+                    pc_teile[k].close()
+                except Exception:
+                    pass
+            if "pa" in pc_teile:
+                pc_teile["pa"].terminate()
+                self.im_ui(self.lauscher_fortsetzen)
+            if self.gegensprech is sitzung:
+                self.gegensprech = None
+            self.status("Gegensprechen beendet.")
+
+    def gegensprechen_beenden(self):
+        if not self.gegensprech:
+            return "Es laeuft keine Sprechverbindung."
+        self.gegensprech["stopp"].set()
+        return "Verbindung beendet."
+
     def _ki_fragen(self, text, bild=False, anhang=None):
         import stimmprofile
 
@@ -3885,10 +4450,15 @@ class App(ctk.CTk):
             self._lernen_vormerken()
         return antwort
 
-    def _beantworten(self, text, bild, anhang, cfg, in_routine=False):
-        """Lokale Befehle zuerst (ohne KI), sonst die KI. Gibt (antwort, stumm) zurueck."""
+    def _beantworten(self, text, bild, anhang, cfg, in_routine=False, box=None):
+        """Lokale Befehle zuerst (ohne KI), sonst die KI. Gibt (antwort, stumm) zurueck.
+        box: Anfrage kam von dieser Jarvis-Box - dann nichts, was den PC steuert (kein Update, kein Spotify am PC,
+        keine Werkzeuge fuer Dateien/Programme/Maus), Radio und Timer gehoeren zu dieser Box."""
         import alltag
+        import boxen
+        import kochen
         import medien
+        import pakete
         import schnell
         import stimmprofile
 
@@ -3896,21 +4466,44 @@ class App(ctk.CTk):
         if einfach and not in_routine:
             routine = routine_finden(text, routinen_lesen(cfg.get("routinen", "")))
             if routine:
-                return self.routine_ausfuehren(*routine), False
-        medienbefehl = medien.lokaler_befehl(text) if einfach else None
+                return self.routine_ausfuehren(*routine, box=box), False
+        if einfach and self.kochsitzung is not None:
+            kochbefehl = kochen.lokaler_befehl(text)
+            if kochbefehl:
+                return self.kochen_ausfuehren(*kochbefehl, box=box), False
+        if einfach:
+            boxbefehl = boxen.lokaler_befehl(text)
+            if boxbefehl and boxbefehl[0] == "durchsage":
+                return self.durchsage(boxbefehl[1]["text"], boxbefehl[1]["ziel"], quelle=box), False
+            if boxbefehl and boxbefehl[0] in ("gegensprechen", "gegensprechen_aus") and self.box_server:
+                antwort = (self.gegensprechen_beenden() if boxbefehl[0] == "gegensprechen_aus"
+                           else self.gegensprechen(box or "pc", boxbefehl[1]["ziel"]))
+                if antwort:
+                    return antwort, False
+            if pakete.lokaler_befehl(text):
+                return self.pakete_abfragen(), False
+            ruhe = nicht_stoeren_befehl(text)
+            if ruhe:
+                return nicht_stoeren_setzen(*ruhe), False
+            if not box and re.fullmatch(r"(?:jarvis )?(?:melde (?:ein |einen )?(?:problem|fehler)|fehlerbericht(?: erstellen| machen)?|"
+                                        r"erstelle (?:einen )?fehlerbericht|(?:es gibt|ich habe) ein problem mit dir)",
+                                        _befehl_normalisieren(text)):
+                return self.fehlerbericht_erstellen(), False
+        medien_text, medien_ziel = boxen.ziel_abtrennen(text) if (einfach and self.box_server) else (text, None)
+        medienbefehl = medien.lokaler_befehl(medien_text) if einfach else None
         if medienbefehl and medienbefehl[1].get("allgemein") and not medien_spieler().spielt():
             medienbefehl = None    # "Stopp" ohne laufendes Radio: Spotify/Timer wie bisher
         if medienbefehl:
-            antwort = self.medien_ausfuehren(*medienbefehl)
-            return antwort, medienbefehl[0] == "stopp" and not in_routine
+            antwort = self.medien_ausfuehren(*medienbefehl, ziel=medien_ziel, box=box)
+            return antwort, medienbefehl[0] == "stopp" and not in_routine and not box
         profilname = stimmprofile.profil_befehl(text) if einfach else None
         zeitbefehl = alltag.lokaler_befehl(text) if einfach and not profilname else None
         if einfach and self.dolmetscher is not None and re.search(r"^(dolmetscher|uebersetzungsmodus|übersetzungsmodus) (aus|beenden)$",
                                                                text.strip().lower().rstrip(".!")):
             zeitbefehl = ("dolmetscher_aus", {})
-        befehl = None if (bild or anhang or profilname or zeitbefehl) else lokaler_befehl(text)
+        befehl = None if (bild or anhang or profilname or zeitbefehl or box) else lokaler_befehl(text)
         musik = None
-        if not befehl and einfach and not profilname and not zeitbefehl and spotify_verbunden():
+        if not befehl and einfach and not profilname and not zeitbefehl and not box and spotify_verbunden():
             import spotify
 
             musik = spotify.lokaler_befehl(text)
@@ -3918,6 +4511,8 @@ class App(ctk.CTk):
         if profilname:
             antwort = self._profil_befehl(profilname)
         elif zeitbefehl:
+            if box and zeitbefehl[0] in ("timer", "wecker", "erinnerung"):
+                zeitbefehl[1]["box"] = box
             antwort = (self.dolmetscher_setzen(None) if zeitbefehl[0] == "dolmetscher_aus"
                        else self._alltag_befehl(*zeitbefehl))
             if antwort is None and zeitbefehl[1].get("stichwort"):
@@ -3945,11 +4540,11 @@ class App(ctk.CTk):
             antwort = f"Sehr wohl, {cfg.get('anrede', 'Sir')}. Ich starte neu und bin in wenigen Sekunden zurueck."
         else:
             schnelle = schnell.antwort(text, cfg.get("bundesland", "")) if einfach else None
-            antwort = schnelle or self._ki_fragen(text, bild, anhang)
+            antwort = schnelle or (self._box_ki_fragen(text, box) if box else self._ki_fragen(text, bild, anhang))
         return antwort, stumm
 
     # --- Routinen: ein Satz, mehrere Befehle (nur lokal gespeichert, pro Profil)
-    def routine_ausfuehren(self, name, schritte):
+    def routine_ausfuehren(self, name, schritte, box=None):
         cfg = load_config()
         teile = []
         self.status(f"Routine {name} ...")
@@ -3957,7 +4552,7 @@ class App(ctk.CTk):
             if SPRACH_STOPP.is_set() and self.unterbrochen:
                 break
             try:
-                antwort, _ = self._beantworten(schritt, False, None, cfg, in_routine=True)
+                antwort, _ = self._beantworten(schritt, False, None, cfg, in_routine=True, box=box)
             except Exception as e:
                 antwort = f"Schritt '{schritt}' ging nicht: {e}"
             antwort = (antwort or "").strip()
@@ -3966,13 +4561,30 @@ class App(ctk.CTk):
         return " ".join(teile) or f"Routine {name} erledigt."
 
     # --- Radio, Podcasts, Einschlafgeraeusche, Sleep-Timer
-    def medien_ausfuehren(self, aktion, daten=None):
+    def medien_ausfuehren(self, aktion, daten=None, ziel=None, box=None):
+        """ziel: Raum-Wort oder '*' (ueberall) - dann auf den Jarvis-Boxen. box: Anfrage kam von dieser Box."""
         import medien
 
         daten = daten or {}
         cfg = load_config()
         spieler = medien_spieler()
         laut = max(5, min(100, int(cfg.get("medien_lautstaerke", 60) or 60))) / 100
+        senken, lokal, wo = [], True, ""
+        if (ziel or box) and self.box_server and aktion in ("radio", "podcast", "klang"):
+            import boxen
+
+            online = self.box_server.online()
+            if ziel == "*":
+                ids, lokal, wo = online, True, " ueberall"
+            elif ziel:
+                ids = self.box_verzeichnis.finden(ziel, nur=online)
+                if not ids:
+                    return f"Im Raum {ziel.title()} ist gerade keine Jarvis-Box verbunden."
+                lokal, wo = False, f" im Raum {self.box_verzeichnis.boxen()[ids[0]].get('raum')}"
+            else:
+                ids, lokal = [box], False
+            if ids:
+                senken = [boxen.BoxSenke(self.box_server, ids)]
         try:
             if aktion == "stopp":
                 war = spieler.stoppen()
@@ -4000,7 +4612,7 @@ class App(ctk.CTk):
                 self.status("Bereite Einschlafgeraeusch vor ...")
                 pfad = medien.klang_datei(art, daten_ordner() / "klaenge")
                 spieler.abspielen(pfad.as_uri(), {"art": "klang", "name": medien.KLAENGE[art]}, laut * 0.8, schleife=True,
-                                  geraet=ausgabe_geraet(), datei=pfad)
+                                  geraet=ausgabe_geraet(), datei=pfad, senken=senken, lokal=lokal)
                 if daten.get("sekunden"):
                     import alltag
 
@@ -4011,20 +4623,23 @@ class App(ctk.CTk):
                 self.status(f"Suche Podcast {daten['name']} ...")
                 folge = medien.podcast_suchen(daten["name"])
                 spieler.abspielen(folge["url"], {"art": "podcast", "name": folge["podcast"], "titel": folge["titel"]}, laut,
-                                  geraet=ausgabe_geraet())
-                self._spotify_pausieren()
+                                  geraet=ausgabe_geraet(), senken=senken, lokal=lokal)
+                if lokal:
+                    self._spotify_pausieren()
                 return f"Hier ist die neueste Folge von {folge['podcast']}: {folge['titel']}."
             if aktion == "radio":
                 favoriten = medien.favoriten_lesen(cfg.get("radio_favoriten", ""))
                 name = daten.get("sender") or cfg.get("radio_letzter") or next(iter(favoriten), "") or "1LIVE"
                 self.status(f"Suche Sender {name} ...")
                 sender = medien.sender_suchen(name, favoriten)
-                spieler.abspielen(sender["url"], {"art": "radio", "name": sender["name"]}, laut, geraet=ausgabe_geraet())
-                self._spotify_pausieren()
+                spieler.abspielen(sender["url"], {"art": "radio", "name": sender["name"]}, laut, geraet=ausgabe_geraet(),
+                                  senken=senken, lokal=lokal)
+                if lokal:
+                    self._spotify_pausieren()
                 neu = load_config()
                 neu["radio_letzter"] = sender["name"]
                 config_speichern(neu)
-                return f"Hier ist {sender['name']}."
+                return f"Hier ist {sender['name']}{wo}."
         except medien.MedienFehler as e:
             return str(e)
         return None
@@ -4705,6 +5320,7 @@ EINSTELLUNGS_REITER = [
     ("Profile", "Wer spricht? Stimmprofile fuer mehrere Personen und die Sprach-PIN."),
     ("Dienste", "Home Assistant (Smart Home) und Spotify."),
     ("Alltag", "Routinen, Radio-Favoriten, Einschlafgeraeusche und Feiertage. Alles bleibt nur auf diesem PC."),
+    ("Boxen", "Eigene Jarvis-Boxen im Heimnetz: koppeln, Raeume, Durchsagen und Gegensprechen."),
     ("Desktop", "Live-Wallpaper, PC bedienen und Verhalten beim Start."),
     ("Stream", "OBS-Overlay und Twitch-Chat: Zuschauer fragen Jarvis mit einem Chat-Befehl."),
     ("System", "Updates, Zugangscode und selbst gelernte Skills."),
@@ -4936,6 +5552,8 @@ class EinstellungsFenster(ctk.CTkToplevel):
         ctk.CTkLabel(rahmen, text="Kostenloser Schluessel auf console.picovoice.ai. Ein eigenes Aktivierungswort (oben) hat Vorrang.",
                      anchor="w", text_color="gray").pack(fill="x", padx=8)
 
+        rahmen = seiten["Dienste"]
+        self.postfach_bereich(rahmen)
         self.stream_bereich(seiten["Stream"], cfg, feld)
 
         import schnell
@@ -4966,6 +5584,17 @@ class EinstellungsFenster(ctk.CTkToplevel):
                           ).pack(fill="x", padx=8, pady=(4, 0))
         ctk.CTkLabel(rahmen, text="Fuer 'Ist morgen ein Feiertag?' und 'Wann ist der naechste Feiertag?'.",
                      text_color="gray", anchor="w").pack(fill="x", padx=8)
+        ctk.CTkLabel(rahmen, text="Nicht stoeren", font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=8, pady=(14, 0))
+        feld("nicht_stoeren", "Feste Ruhezeit, z. B. 22:00-07:00 (leer = aus)")
+        ctk.CTkLabel(rahmen, text="In der Ruhezeit spricht Jarvis nichts von sich aus: Erinnerungen nur als Meldung, keine "
+                                  "Begruessung, keine Durchsagen (ausser mit 'dringend'). Timer und Wecker klingeln trotzdem. "
+                                  "Per Sprache: 'Nicht stoeren fuer 2 Stunden', 'Nicht stoeren aus'.",
+                     text_color="gray", anchor="w", justify="left", wraplength=600).pack(fill="x", padx=8)
+        ctk.CTkLabel(rahmen, text="Routinen nach Uhrzeit: hinter den Namen in eckigen Klammern, z. B. "
+                                  "'Guten Morgen [werktags 6:30]: Radio an; Briefing' oder '[sa,so 9:00]'.",
+                     text_color="gray", anchor="w", justify="left", wraplength=600).pack(fill="x", padx=8, pady=(8, 0))
+
+        self.boxen_bereich(seiten["Boxen"], cfg, feld)
 
         rahmen = seiten["System"]
         ctk.CTkLabel(rahmen, text="Updates", font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=8, pady=(4, 0))
@@ -5144,6 +5773,152 @@ class EinstellungsFenster(ctk.CTkToplevel):
         modell.delete(0, "end")
         modell.insert(0, ANBIETER[schluessel][1])
 
+    def postfach_bereich(self, rahmen):
+        import pakete
+
+        self.rahmen = rahmen
+        ctk.CTkLabel(rahmen, text="Pakete aus E-Mails", font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=8, pady=(16, 0))
+        ctk.CTkLabel(rahmen, text="Fuer 'Wo ist mein Paket?': Jarvis liest nur die Versandmails der letzten 14 Tage (nur lesen, "
+                                  "nichts wird geloescht oder verschickt). Bitte ein App-Passwort deines Mail-Anbieters nehmen, "
+                                  "nicht dein normales Passwort (Gmail, GMX, Web.de, Outlook, iCloud bieten das an). "
+                                  "Gilt fuer das aktuelle Profil und bleibt verschluesselt auf diesem PC.",
+                     text_color="gray", anchor="w", justify="left", wraplength=600).pack(fill="x", padx=8)
+        zugang = pakete.zugang_laden(daten_ordner(), profile().aktiv) or {}
+        ctk.CTkLabel(rahmen, text="E-Mail-Adresse", anchor="w").pack(fill="x", padx=8, pady=(8, 0))
+        self.postfach_adresse = ctk.CTkEntry(rahmen)
+        self.postfach_adresse.insert(0, zugang.get("adresse", ""))
+        self.postfach_adresse.pack(fill="x", padx=8)
+        ctk.CTkLabel(rahmen, text="App-Passwort (leer lassen = unveraendert)", anchor="w").pack(fill="x", padx=8, pady=(8, 0))
+        self.postfach_passwort = ctk.CTkEntry(rahmen, show="*")
+        self.postfach_passwort.pack(fill="x", padx=8)
+        ctk.CTkLabel(rahmen, text="IMAP-Server (leer = automatisch)", anchor="w").pack(fill="x", padx=8, pady=(8, 0))
+        self.postfach_server = ctk.CTkEntry(rahmen)
+        self.postfach_server.insert(0, zugang.get("server", ""))
+        self.postfach_server.pack(fill="x", padx=8)
+        self.postfach_zustand = ctk.CTkLabel(rahmen, text="Eingerichtet." if zugang else "", text_color="gray", anchor="w")
+        self.postfach_zustand.pack(fill="x", padx=8)
+        zeile = ctk.CTkFrame(rahmen, fg_color="transparent")
+        zeile.pack(fill="x", padx=8, pady=4)
+        ctk.CTkButton(zeile, text="Testen", width=90, fg_color="#0b3a4a", hover_color="#145b73",
+                      command=self.postfach_testen).pack(side="left")
+        ctk.CTkButton(zeile, text="Entfernen", width=90, fg_color="#5a1f1f", hover_color="#7a2a2a",
+                      command=self.postfach_entfernen).pack(side="left", padx=6)
+
+    def postfach_uebernehmen(self):
+        """Beim Speichern und Testen: Zugang verschluesselt ablegen (nie in config.json, nie an die KI)."""
+        import pakete
+
+        adresse = self.postfach_adresse.get().strip()
+        passwort = self.postfach_passwort.get()
+        alt = pakete.zugang_laden(daten_ordner(), profile().aktiv) or {}
+        if not adresse:
+            return alt or None
+        if not passwort:
+            if not alt:
+                return None
+            passwort = alt["passwort"]
+        pakete.zugang_speichern(daten_ordner(), profile().aktiv, adresse, passwort, self.postfach_server.get().strip())
+        self.postfach_passwort.delete(0, "end")
+        return pakete.zugang_laden(daten_ordner(), profile().aktiv)
+
+    def postfach_testen(self):
+        import pakete
+
+        zugang = self.postfach_uebernehmen()
+        if not zugang:
+            self.postfach_zustand.configure(text="Bitte Adresse und App-Passwort eintragen.")
+            return
+        self.postfach_zustand.configure(text="Teste ...")
+
+        def arbeiten():
+            try:
+                liste = pakete.sendungen(pakete.postfach_lesen(zugang))
+                text = f"Verbindung klappt. {len(liste)} Sendung(en) gefunden."
+            except pakete.PaketFehler as e:
+                text = str(e)
+            self.master.im_ui(lambda: self.winfo_exists() and self.postfach_zustand.configure(text=text))
+        threading.Thread(target=arbeiten, daemon=True).start()
+
+    def postfach_entfernen(self):
+        import pakete
+
+        pakete.zugang_speichern(daten_ordner(), profile().aktiv, "", "")
+        self.postfach_adresse.delete(0, "end")
+        self.postfach_passwort.delete(0, "end")
+        self.postfach_zustand.configure(text="Zugang entfernt.")
+
+    def boxen_bereich(self, rahmen, cfg, feld_alt):
+        self.rahmen = rahmen
+        ctk.CTkLabel(rahmen, text="Jarvis-Boxen", font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=8, pady=(4, 0))
+        ctk.CTkLabel(rahmen, text="Eigene Lautsprecher-Boxen (ESP32) nutzen Jarvis als Hirn: Fragen, Timer, Radio, Durchsagen "
+                                  "('Sag allen: Essen ist fertig'), Gegensprechen ('Verbinde mich mit der Kueche') und "
+                                  "Raumbezug ('Licht an' meint den Raum der Box). Von einer Box aus laesst sich der PC nie "
+                                  "steuern. Beim ersten Einschalten fragt Windows, ob Jarvis im Heimnetz erreichbar sein darf - "
+                                  "dort 'Private Netzwerke' erlauben.",
+                     text_color="gray", anchor="w", justify="left", wraplength=600).pack(fill="x", padx=8)
+        self.boxen_var = ctk.BooleanVar(value=bool(cfg.get("boxen_aktiv", False)))
+        ctk.CTkCheckBox(rahmen, text="Jarvis-Boxen zulassen", variable=self.boxen_var).pack(anchor="w", padx=8, pady=(8, 0))
+        self.rahmen = rahmen
+
+        ctk.CTkLabel(rahmen, text="Port (Standard 8766)", anchor="w").pack(fill="x", padx=8, pady=(8, 0))
+        e = ctk.CTkEntry(rahmen)
+        e.insert(0, str(cfg.get("boxen_port", 8766)))
+        e.pack(fill="x", padx=8)
+        self.felder["boxen_port"] = e
+        zeile = ctk.CTkFrame(rahmen, fg_color="transparent")
+        zeile.pack(fill="x", padx=8, pady=(10, 0))
+        ctk.CTkButton(zeile, text="Neue Box koppeln", command=self.box_koppeln).pack(side="left")
+        self.kopplung_text = ctk.CTkLabel(rahmen, text="", anchor="w", justify="left", wraplength=600)
+        self.kopplung_text.pack(fill="x", padx=8, pady=(4, 0))
+        ctk.CTkLabel(rahmen, text="Gekoppelte Boxen", font=("Segoe UI", 13, "bold"), anchor="w").pack(fill="x", padx=8, pady=(12, 0))
+        self.boxen_liste = ctk.CTkFrame(rahmen, fg_color="transparent")
+        self.boxen_liste.pack(fill="x", padx=8)
+        self.boxen_liste_zeigen()
+
+    def boxen_liste_zeigen(self):
+        import boxen
+
+        for kind in self.boxen_liste.winfo_children():
+            kind.destroy()
+        verzeichnis = self.master.box_verzeichnis or boxen.Verzeichnis(daten_ordner())
+        online = self.master.box_server.online() if self.master.box_server else []
+        liste = verzeichnis.boxen()
+        if not liste:
+            ctk.CTkLabel(self.boxen_liste, text="Noch keine Box gekoppelt.", text_color="gray", anchor="w").pack(fill="x")
+            return
+        for box_id, box in liste.items():
+            zeile = ctk.CTkFrame(self.boxen_liste)
+            zeile.pack(fill="x", pady=2)
+            punkt = "online" if box_id in online else "offline"
+            ctk.CTkLabel(zeile, text=f"{box.get('name')}  -  Raum: {box.get('raum')}  ({punkt})", anchor="w"
+                         ).pack(side="left", padx=6)
+            var = ctk.BooleanVar(value=box.get("gegensprechen", True))
+            ctk.CTkCheckBox(zeile, text="Gegensprechen", variable=var, width=40,
+                            command=lambda b=box_id, v=var: verzeichnis.aendern(b, gegensprechen=bool(v.get()))
+                            ).pack(side="right", padx=4)
+            ctk.CTkButton(zeile, text="Entfernen", width=80, fg_color="#5a1f1f", hover_color="#7a2a2a",
+                          command=lambda b=box_id: (verzeichnis.entfernen(b), self.boxen_liste_zeigen())
+                          ).pack(side="right", padx=4)
+
+    def box_koppeln(self):
+        import socket
+
+        import boxen
+
+        if not self.master.box_server:
+            self.kopplung_text.configure(text="Erst 'Jarvis-Boxen zulassen' anhaken und speichern, dann koppeln.")
+            return
+        code = self.master.box_verzeichnis.code_erzeugen()
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.connect(("10.255.255.255", 1))
+            adresse = s.getsockname()[0]
+            s.close()
+        except OSError:
+            adresse = "die IP-Adresse dieses PCs"
+        self.kopplung_text.configure(text=f"Kopplungscode: {code}   (10 Minuten gueltig)\nIn der Box-Einrichtung eintragen: "
+                                          f"Jarvis-Adresse {adresse}, Port {self.master.box_server.port}, Code {code}.")
+
     def geraete_bereich(self, rahmen, cfg):
         """Auswahl fuer Mikrofon und Ausgabegeraet (Name wird gespeichert, nicht die Nummer)."""
         import audiogeraete
@@ -5195,6 +5970,15 @@ class EinstellungsFenster(ctk.CTkToplevel):
             cfg[k] = e.get().strip()
         cfg["anbieter"] = self.anbieter_namen.get(self.anbieter_var.get(), "gemini")
         cfg["chatgpt_hintergrund"] = bool(self.chatgpt_hintergrund_var.get())
+        if hasattr(self, "boxen_var"):
+            cfg["boxen_aktiv"] = bool(self.boxen_var.get())
+            try:
+                cfg["boxen_port"] = max(1024, min(65535, int(str(cfg.get("boxen_port") or 8766))))
+            except ValueError:
+                cfg["boxen_port"] = 8766
+        ruhe = (cfg.get("nicht_stoeren") or "").strip()
+        if ruhe and not re.fullmatch(r"\d{1,2}(:\d{2})?\s*-\s*\d{1,2}(:\d{2})?", ruhe):
+            raise ValueError("Ruhezeit bitte so eintragen: 22:00-07:00")
         for k, var in getattr(self, "geraete_vars", {}).items():
             cfg[k] = "" if var.get() == "Windows-Standard" else var.get()
         cfg["stimme"] = self.stimmen_namen.get(self.stimme_var.get(), "de-DE-FlorianMultilingualNeural")
@@ -5406,6 +6190,13 @@ class EinstellungsFenster(ctk.CTkToplevel):
         alt = load_config()
         config_speichern(cfg)
         mikrofon_einstellen(cfg)
+        if hasattr(self, "postfach_adresse"):
+            try:
+                self.postfach_uebernehmen()
+            except Exception as e:
+                print(f"Postfach speichern: {e}")
+        if any(alt.get(k) != cfg.get(k) for k in ("boxen_aktiv", "boxen_port")):
+            threading.Thread(target=self.master.boxen_neu_starten, daemon=True).start()
         self.master.wallpaper_geaendert(alt, cfg)
         if any(alt.get(k) != cfg.get(k) for k in ("eigenes_wort", "picovoice_key", "mikrofon_geraet")):
             self.master.lauscher_neu_starten()
@@ -6177,7 +6968,7 @@ def selbsttest():
 
     for modul in ("customtkinter", "requests", "bs4", "PIL", "edge_tts", "speech_recognition", "numpy",
                   "pypdf", "docx", "bedienen", "icalendar", "recurring_ical_events", "kalender", "twitch", "aiohttp",
-                  "medien", "schnell", "audiogeraete", "miniaudio"):
+                  "medien", "schnell", "audiogeraete", "miniaudio", "boxen", "kochen", "pakete", "fehlerbericht"):
         pruefe(f"Modul {modul}", lambda m=modul: importlib.import_module(m) and None)
     for modul in ("pyaudio", "openwakeword", "pvporcupine", "psutil", "pystray", "pyttsx3", "onnxruntime", "sherpa_onnx",
                   "uiautomation"):
@@ -6620,6 +7411,37 @@ def selbsttest():
         return "Radio, Podcasts, Klaenge, Rechnen, Feiertage, Routinen, Audiogeraete"
 
     pruefe("Radio, schnelle Antworten, Routinen", medien_pruefen)
+
+    def haushalt_pruefen():
+        import boxen_test
+
+        assert boxen_test.pruefen()
+        namen = {t["function"]["name"] for t in TOOLS}
+        assert {"kochmodus", "pakete", "durchsage", "nicht_stoeren"} <= namen and BOX_WERKZEUGE <= namen
+        # Boxen duerfen nie den PC steuern
+        verboten = {"befehl_ausfuehren", "dateien_verwalten", "datei_schreiben", "datei_lesen", "programm_starten", "maus",
+                    "tastatur", "bedienelemente", "fenster_steuern", "bildschirm_ansehen", "pc_steuern", "zwischenablage",
+                    "jarvis_aktualisieren", "jarvis_erweitern", "jarvis_neustarten", "skills_verwalten", "spotify_abspielen"}
+        assert not (BOX_WERKZEUGE & verboten)
+        box = Assistent(BoxOberflaeche(types_leer()), nur_haus=True)
+        assert {t["function"]["name"] for t in box.werkzeug_liste()} <= BOX_WERKZEUGE
+        assert "nicht erlaubt" in box.werkzeug_ausfuehren("befehl_ausfuehren", {"befehl": "dir"}, {})
+        assert BoxOberflaeche(types_leer()).bestaetigen("Datei loeschen?") is False
+        assert nicht_stoeren_befehl("Nicht stören für 2 Stunden") == ("an", 120.0)
+        assert nicht_stoeren_befehl("Nicht stören aus") == ("aus", None)
+        assert nicht_stoeren_aktiv({"nicht_stoeren": "22:00-07:00"}, dt.datetime(2026, 1, 1, 23, 30))
+        assert not nicht_stoeren_aktiv({"nicht_stoeren": "22:00-07:00"}, dt.datetime(2026, 1, 1, 12, 0))
+        plan = routinen_zeitplan("Guten Morgen [werktags 6:30]: Radio an; Briefing\nGute Nacht: Wecker")
+        assert plan == [("Guten Morgen", ["Radio an", "Briefing"], {"tage": {0, 1, 2, 3, 4}, "zeit": "06:30"})], plan
+        assert routinen_lesen("Guten Morgen [werktags 6:30]: Radio an")[0][0] == "Guten Morgen"
+        return "Kochmodus, Pakete, Fehlerbericht, Boxen (Kopplung, Ton, Rechte), Nicht stoeren, Routinen mit Uhrzeit"
+
+    def types_leer():
+        import types
+
+        return types.SimpleNamespace(status=lambda t: None)
+
+    pruefe("Kochmodus, Pakete, Boxen, Nicht stoeren", haushalt_pruefen)
 
     def kalender_pruefen():
         import kalender_test

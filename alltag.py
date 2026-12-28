@@ -107,8 +107,9 @@ class Planer:
         _json_speichern(self.pfad, self.eintraege)
 
     def stellen(self, art="erinnerung", text="", in_minuten=None, in_sekunden=None, uhrzeit=None, datum=None,
-                wiederholen=None, profil=None, jetzt=None):
-        """art: timer | wecker | erinnerung. Gibt (eintrag, Bestaetigungssatz) zurueck."""
+                wiederholen=None, profil=None, jetzt=None, box=None):
+        """art: timer | wecker | erinnerung. box: an welcher Jarvis-Box es gestellt wurde (klingelt dann auch dort).
+        Gibt (eintrag, Bestaetigungssatz) zurueck."""
         jetzt = jetzt or dt.datetime.now()
         art = art if art in ("timer", "wecker", "erinnerung") else "erinnerung"
         if in_minuten is not None or in_sekunden is not None:
@@ -136,7 +137,7 @@ class Planer:
         eintrag = {"id": uuid.uuid4().hex[:6], "art": art, "zeit": zeitpunkt.isoformat(timespec="seconds"),
                    "text": (text or "").strip()[:200], "wiederholen": wiederholen or None, "profil": profil,
                    "erstellt": jetzt.isoformat(timespec="seconds"),
-                   "dauer": round((zeitpunkt - jetzt).total_seconds()) if art == "timer" else None}
+                   "dauer": round((zeitpunkt - jetzt).total_seconds()) if art == "timer" else None, "box": box}
         with self._lock:
             self.eintraege.append(eintrag)
             self._speichern()

@@ -29,6 +29,15 @@ Persönlicher KI-Desktop-Assistent für Windows (nur privater Gebrauch). Sprache
   MME-Geraeteliste, sonst Windows-Standard). Mikrofon immer ueber `mikro_oeffnen(pa, block)` oeffnen. Ausgabe auf dem
   Geraet: Stimme per miniaudio entpackt und ueber PyAudio, Toene ueber `piepton(...)`, Klaenge per `KlangSchleife`.
   AAC-Radiosender (WMP-Weg) bleiben auf dem Windows-Standard.
+- `kochen.py` – Kochmodus (`Kochsitzung`, lokale Befehle weiter/zurueck/Zutaten/Timer), gestartet ueber Werkzeug `kochmodus`.
+- `pakete.py` – Paketstand aus Versandmails (IMAP nur lesen, App-Passwort per DPAPI in `postfach_zugang.json`, pro Profil).
+- `fehlerbericht.py` – ZIP mit Protokoll/Selbsttest/technischen Einstellungen auf den Desktop; Geheimes und Persoenliches nie.
+- Nicht stoeren: `nicht_stoeren` (Ruhezeit) und `nicht_stoeren_bis`; `nicht_stoeren_aktiv()` vor jeder Ansage von sich aus.
+  Routinen mit Uhrzeit: `Name [werktags 6:30]: ...`, `routinen_zeitplan()`, Thread `_routinen_zeitplan_beobachten`.
+- `boxen.py` – Jarvis-Boxen (ESP32) per WebSocket (Port 8766, nur mit `boxen_aktiv`), Kopplung mit Code, Token nur als Hash
+  (`boxen.json`). Protokoll in `BOXEN.md`. Box-Anfragen laufen ueber `App._beantworten(..., box=id)` und einen eigenen
+  `Assistent(nur_haus=True)` mit `BOX_WERKZEUGE` – nie PC-Steuerung, Rueckfragen werden abgelehnt (`BoxOberflaeche`).
+  Durchsagen, Gegensprechen (Halbduplex), Raumbezug, Musik auf Boxen (`BoxSenke`). `boxen_test.py` mit nachgebauter Box.
 - `stimmprofile.py` – Sprechererkennung (CAM++ über sherpa-onnx, Modell in `modelle/`), Profile mit persönlichen Einstellungen (`PERSOENLICHE_EINSTELLUNGEN`). Einstellungen immer über `config_speichern(cfg)` speichern (beachtet das aktive Profil), Gedächtnis über `gedaechtnis_laden(profil)`.
 - `kalender.py` – Kalender pro Stimmprofil (`kalender_obj(pid)`, Ordner `%LOCALAPPDATA%\Jarvis\kalender\<profil>`):
   Google (OAuth Desktop mit PKCE, Zugangsdatei `google_client.json` für alle Profile), Apple/iCloud (CalDAV, App-Passwort mit DPAPI),

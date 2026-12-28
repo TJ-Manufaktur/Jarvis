@@ -256,8 +256,11 @@ class StromSpieler:
     """Radio/Podcast direkt in Jarvis abspielen (miniaudio entpackt MP3/OGG/FLAC, PyAudio gibt aus).
     Vorteile: auf dem gewaehlten Ausgabegeraet, kein Windows Media Player noetig, Leiserdrehen ohne pycaw."""
 
-    def __init__(self, url, geraet=None, lautstaerke=0.6):
+    def __init__(self, url, geraet=None, lautstaerke=0.6, senken=None, lokal=True):
+        """senken: weitere Ausgaben (z. B. Jarvis-Boxen) mit schreiben(pcm, rate, kanaele)/schliessen().
+        lokal=False: nicht am PC abspielen, nur an die Senken."""
         self.url, self.geraet, self.lautstaerke = url, geraet, lautstaerke
+        self.senken, self.lokal = list(senken or []), lokal
         self.geduckt = 1.0
         self.stopp = threading.Event()
         self.bereit = threading.Event()
@@ -299,12 +302,17 @@ class StromSpieler:
                                            output_format=miniaudio.SampleFormat.SIGNED16, nchannels=2,
                                            sample_rate=44100, frames_to_read=2048)
             erstes = next(stuecke)
-            pa = pyaudio.PyAudio()
-            strom = audiogeraete.ausgabe_oeffnen(pa, self.geraet, 44100, 2)
+            if self.lokal:
+                pa = pyaudio.PyAudio()
+                strom = audiogeraete.ausgabe_oeffnen(pa, self.geraet, 44100, 2)
             self.bereit.set()
             stueck = erstes
             while not self.stopp.is_set():
-                strom.write(audiogeraete.leiser(stueck.tobytes(), self.lautstaerke * self.geduckt))
+                daten = audiogeraete.leiser(stueck.tobytes(), self.lautstaerke * self.geduckt)
+                for senke in self.senken:
+                    senke.schreiben(daten, 44100, 2)
+                if strom:
+                    strom.write(daten)
                 stueck = next(stuecke)
         except StopIteration:
             pass
@@ -314,6 +322,11 @@ class StromSpieler:
         finally:
             self.bereit.set()
             self.stopp.set()
+            for senke in self.senken:
+                try:
+                    senke.schliessen()
+                except Exception:
+                    pass
             if strom:
                 try:
                     strom.stop_stream()
@@ -378,26 +391,29 @@ class Spieler:
                     pass
         return war
 
-    def abspielen(self, url, info, lautstaerke=0.6, schleife=False, warten=17.0, geraet=None, datei=None):
+    def abspielen(self, url, info, lautstaerke=0.6, schleife=False, warten=17.0, geraet=None, datei=None,
+                  senken=None, lokal=True):
         """Startet die Wiedergabe und wartet, bis Ton kommt. Wirft MedienFehler, wenn nicht.
         geraet + datei: Klang direkt auf dem gewaehlten Ausgabegeraet (Radio-Streams immer ueber den Windows-Standard)."""
         self.stoppen()
-        if datei and intern_moeglich():
+        if datei and (intern_moeglich() or (senken and not lokal)):
             import audiogeraete
 
-            s = audiogeraete.KlangSchleife(datei, geraet, lautstaerke)
+            s = audiogeraete.KlangSchleife(datei, geraet, lautstaerke, senken=senken, lokal=lokal)
             if not s.starten():
                 raise MedienFehler("Das Ausgabegeraet laesst sich gerade nicht oeffnen.")
             with self._lock:
                 self.schleife, self.was = s, dict(info)
             return True
         if re.match(r"https?://", str(url)) and intern_moeglich():
-            s = StromSpieler(url, geraet, lautstaerke)
+            s = StromSpieler(url, geraet, lautstaerke, senken=senken, lokal=lokal)
             if s.starten(warten):
                 with self._lock:
                     self.schleife, self.was = s, dict(info)
                 return True
             print(f"Interner Spieler ging nicht ({s.fehler}), versuche den Windows Media Player.")
+        if senken and not lokal:
+            raise MedienFehler("Dieser Sender laesst sich auf den Boxen nicht abspielen (Format). Versuch einen anderen.")
         if sys.platform != "win32":
             raise MedienFehler("Abspielen geht nur unter Windows.")
         umgebung = dict(os.environ, JARVIS_URL=str(url), JARVIS_LAUT=f"{max(0.05, min(1.0, lautstaerke)):.2f}",

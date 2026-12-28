@@ -168,9 +168,9 @@ def piepen(toene, geraet, stopp=None):
 
 
 class KlangSchleife:
-    """Spielt eine WAV-Datei in Schleife auf dem gewaehlten Geraet (Einschlafgeraeusche). Mit Leiserdrehen."""
+    """Spielt eine WAV-Datei in Schleife (Einschlafgeraeusche): am PC und/oder an Senken (Jarvis-Boxen)."""
 
-    def __init__(self, pfad, geraet, lautstaerke=0.6):
+    def __init__(self, pfad, geraet, lautstaerke=0.6, senken=None, lokal=True):
         import wave
 
         with wave.open(str(pfad)) as w:
@@ -178,6 +178,7 @@ class KlangSchleife:
             self.daten = w.readframes(w.getnframes())
         self.geraet = geraet
         self.lautstaerke = lautstaerke
+        self.senken, self.lokal = list(senken or []), lokal
         self.geduckt = 1.0
         self.stopp = threading.Event()
         self.faden = threading.Thread(target=self._laufen, daemon=True)
@@ -191,12 +192,44 @@ class KlangSchleife:
         return self.faden.is_alive() and not self.stopp.is_set()
 
     def _laufen(self):
+        pa = strom = None
         try:
+            if self.lokal:
+                import pyaudio
+
+                pa = pyaudio.PyAudio()
+                strom = ausgabe_oeffnen(pa, self.geraet, self.rate, self.kanaele)
+            block = int(self.rate * 0.1) * 2 * self.kanaele
+            takt = time.time()
             while not self.stopp.is_set():
-                pcm_abspielen(self.daten, self.rate, self.kanaele, self.geraet, self.stopp,
-                              faktor=lambda: self.lautstaerke * self.geduckt)
+                for i in range(0, len(self.daten), block):
+                    if self.stopp.is_set():
+                        break
+                    stueck = leiser(self.daten[i:i + block], self.lautstaerke * self.geduckt)
+                    for senke in self.senken:
+                        senke.schreiben(stueck, self.rate, self.kanaele)
+                    if strom:
+                        strom.write(stueck)
+                    elif not self.senken:
+                        takt += len(stueck) / 2 / self.kanaele / self.rate
+                        time.sleep(max(0.0, takt - time.time()))
         except Exception as e:
             print(f"Klang: {e}")
+        finally:
+            self.stopp.set()
+            for senke in self.senken:
+                try:
+                    senke.schliessen()
+                except Exception:
+                    pass
+            if strom:
+                try:
+                    strom.stop_stream()
+                    strom.close()
+                except Exception:
+                    pass
+            if pa:
+                pa.terminate()
 
     def anhalten(self):
         self.stopp.set()
