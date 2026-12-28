@@ -29,6 +29,9 @@ Persönlicher KI-Desktop-Assistent für Windows (nur privater Gebrauch). Sprache
   MME-Geraeteliste, sonst Windows-Standard). Mikrofon immer ueber `mikro_oeffnen(pa, block)` oeffnen. Ausgabe auf dem
   Geraet: Stimme per miniaudio entpackt und ueber PyAudio, Toene ueber `piepton(...)`, Klaenge per `KlangSchleife`.
   AAC-Radiosender (WMP-Weg) bleiben auf dem Windows-Standard.
+- `stimme.py` – Sprachausgabe in Teilen (`teile`, Vorproduktion in `_satzweise_sprechen`), Aussprache-Woerterbuch
+  (`aussprache`, Zeilen `geschrieben = gesprochen`), lokale Kokoro-Stimmen `lokal:martin`/`lokal:anna` (kokoro-onnx, optional;
+  Modelle von Hugging Face, SHA-256 gepinnt, `%LOCALAPPDATA%\Jarvis\modelle\stimme-*`), Rueckfall auf Florian. `stimme_test.py`.
 - `kochen.py` – Kochmodus (`Kochsitzung`, lokale Befehle weiter/zurueck/Zutaten/Timer), gestartet ueber Werkzeug `kochmodus`.
 - `pakete.py` – Paketstand aus Versandmails (IMAP nur lesen, App-Passwort per DPAPI in `postfach_zugang.json`, pro Profil).
 - `fehlerbericht.py` – ZIP mit Protokoll/Selbsttest/technischen Einstellungen auf den Desktop; Geheimes und Persoenliches nie.

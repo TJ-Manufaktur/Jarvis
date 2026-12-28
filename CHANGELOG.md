@@ -1,5 +1,11 @@
 # Änderungen
 
+## 1.17.0-beta.1 (Beta)
+- Jarvis spricht satzweise: Der erste Satz kommt schneller, der Rest wird währenddessen vorbereitet
+- Natürlicher formuliert: kurze Sätze, gerundete Zahlen, keine Abkürzungen
+- Aussprache-Wörterbuch (Einstellungen → Sprache): „geschrieben = gesprochen“, z. B. 1LIVE = Einslaif
+- Neu zum Testen: lokale deutsche Stimmen „Martin“ und „Anna“ – ohne Internet, ohne Grafikkarte (einmalig ca. 326 MB). Ist der PC zu langsam, spricht Florian weiter
+
 ## 1.16.0
 - Spracherkennung wählbar: Google, „lokal klein“ oder „lokal genau“ – lokal verlässt nichts den PC; „PC messen“ schlägt die passende Stufe vor
 - Folgefragen ohne Aktivierungswort: Nach einer Rückfrage hört Jarvis ein paar Sekunden weiter zu
