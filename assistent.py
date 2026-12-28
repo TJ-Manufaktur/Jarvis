@@ -28,7 +28,7 @@ import customtkinter as ctk
 from tkinter import filedialog, messagebox
 
 APP_NAME = "Jarvis"
-APP_VERSION = "1.14.1"
+APP_VERSION = "1.15.0"
 
 
 def ressource(name):

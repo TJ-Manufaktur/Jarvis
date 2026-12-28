@@ -1,5 +1,13 @@
 # Änderungen
 
+## 1.15.0
+- Neu: Kochmodus – „Koch mit mir …“, dann „weiter“, „zurück“, „nochmal“, „Welche Zutaten?“, „Wie viel Mehl?“ und „Timer“ für den Schritt
+- Neu: „Wo ist mein Paket?“ – liest die Versandmails der letzten 14 Tage (nur lesen, App-Passwort, Einstellungen → Dienste)
+- Neu: Nicht stören – feste Ruhezeit oder „Nicht stören für 2 Stunden“; Timer und Wecker klingeln trotzdem
+- Routinen nach Uhrzeit: z. B. „Guten Morgen [werktags 6:30]: Radio an; Briefing“
+- Neu: Fehlerbericht – „Melde ein Problem“ oder Tray-Menü, ZIP ohne Passwörter und persönliche Daten auf dem Desktop
+- Vorbereitet für eigene Jarvis-Boxen (Reiter „Boxen“, standardmäßig aus): Koppeln per Code, Durchsagen, Gegensprechen, Raumbezug, Musik auf Boxen. Von einer Box aus lässt sich der PC nie steuern
+
 ## 1.14.1
 - Radio und Podcasts spielen jetzt direkt in Jarvis (MP3, OGG, FLAC) – auch ohne Windows Media Player und auf dem gewählten Ausgabegerät
 - Sender im AAC-Format laufen weiter über den Windows Media Player, bei der Senderwahl werden MP3-Streams bevorzugt
