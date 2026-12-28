@@ -2,6 +2,8 @@
 #   - Jarvis-app.zip   (das Programm, wird vom Installer heruntergeladen)
 #   - Jarvis-Setup.exe (Web-Installer, auch für Updates)
 # und veröffentlicht beides als GitHub-Release "v<Version>".
+# Beta-Kanal: Versionen mit Bindestrich (z. B. 1.17.0-beta.1, Zweig "beta") werden als Vorabversion (Pre-release)
+# veröffentlicht. "releases/latest" und der Installer sehen sie nicht - nur Jarvis mit Haken "Beta-Updates".
 #
 # Privater Weg: Ist das Secret UPDATES_TOKEN gesetzt (Schlüssel mit Contents: Read and write auf
 # TJ-Manufaktur/Jarvis-Updates), landen die Releases dort und das Setup fragt nach dem Zugangscode.
@@ -10,7 +12,7 @@ name: Release
 
 on:
   push:
-    branches: [main]
+    branches: [main, beta]
   workflow_dispatch:
 
 permissions:
@@ -22,6 +24,8 @@ env:
 jobs:
   build:
     runs-on: windows-latest
+    outputs:
+      beta: ${{ steps.ver.outputs.beta }}
     defaults:
       run:
         shell: pwsh
@@ -34,6 +38,9 @@ jobs:
           $v = [regex]::Match((Get-Content assistent.py -Raw), 'APP_VERSION\s*=\s*"([^"]+)"').Groups[1].Value
           if (-not $v) { throw "APP_VERSION nicht gefunden" }
           "version=$v" >> $env:GITHUB_OUTPUT
+          $beta = if ($v -match "-") { "true" } else { "false" }
+          "beta=$beta" >> $env:GITHUB_OUTPUT
+          if ($beta -eq "false" -and "${{ github.ref_name }}" -eq "beta") { throw "Auf dem Zweig beta nur Beta-Versionen (z. B. 1.17.0-beta.1)" }
           if ($env:UPDATES_TOKEN) {
             $ziel = $env:UPDATES_REPO; $env:GH_TOKEN = $env:UPDATES_TOKEN
             "privat=true" >> $env:GITHUB_OUTPUT
@@ -150,12 +157,17 @@ jobs:
             }
             $global:LASTEXITCODE = 0
           }
-          gh release create "v$v" release\* --repo "$ziel" --title "Jarvis $v" --notes "$notes"
+          if ("${{ steps.ver.outputs.beta }}" -eq "true") {
+            gh release create "v$v" release\* --repo "$ziel" --title "Jarvis $v (Beta)" --notes "$notes" --prerelease
+          } else {
+            gh release create "v$v" release\* --repo "$ziel" --title "Jarvis $v" --notes "$notes"
+          }
 
   # Prüft das veröffentlichte Release so, wie du es bekommst:
   # Installer von GitHub laden, still installieren, installierte .exe testen, Update-Erkennung testen.
   installer-test:
     needs: build
+    if: needs.build.outputs.beta != 'true'      # Installer laedt immer die fertige Version - Beta hier nicht testen
     runs-on: windows-latest
     defaults:
       run:

@@ -21,12 +21,22 @@ SETUP_ASSET = "Jarvis-Setup.exe"
 
 
 def _v(s):
+    """'1.16.0' -> (1, 16, 0, 1, 0); '1.17.0-beta.2' -> (1, 17, 0, 0, 2). Eine Beta ist aelter als die fertige Version."""
     s = (s or "").strip().lstrip("vV")
+    haupt, _, zusatz = s.partition("-")
     teile = []
-    for teil in s.split("."):
+    for teil in haupt.split(".")[:3]:
         zahl = "".join(ch for ch in teil if ch.isdigit())
         teile.append(int(zahl) if zahl else 0)
-    return tuple(teile + [0] * (3 - len(teile)))
+    teile += [0] * (3 - len(teile))
+    if zusatz:
+        nummer = "".join(ch for ch in zusatz if ch.isdigit())
+        return tuple(teile + [0, int(nummer) if nummer else 0])
+    return tuple(teile + [1, 0])
+
+
+def ist_beta(version):
+    return "-" in (version or "")
 
 
 def is_installed():
@@ -344,3 +354,41 @@ def zurueck_installieren(zip_pfad):
     flags = 0x00000008 | 0x00000200 | 0x08000000      # DETACHED_PROCESS | NEW_PROCESS_GROUP | NO_WINDOW
     subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ZURUECK_SKRIPT],
                      env=umgebung, creationflags=flags if sys.platform.startswith("win") else 0, close_fds=True)
+
+
+# ---------------------------------------------------------------- Beta-Kanal
+
+def check_beta(aktuelle_version):
+    """Wie check(), aber auch Vorabversionen (GitHub 'Pre-release', Version mit '-beta.N').
+    Ist die neueste Version eine Beta, wird sie direkt als Programm-ZIP eingespielt (der Installer laedt immer die
+    neueste fertige Version); ist es eine fertige Version, laeuft das Update wie gewohnt ueber den Installer."""
+    code = code_lesen()
+    if code:
+        r = _api(f"https://api.github.com/repos/{UPDATE_REPO}/releases?per_page=30", code)
+        if r.status_code in (401, 403):
+            raise ZugangFehler("Dein Zugangscode fuer Updates ist ungueltig oder wurde gesperrt.")
+        r.raise_for_status()
+        daten, schluessel, privat = r.json(), "url", True
+    else:
+        daten = json.loads(_get(f"https://api.github.com/repos/{REPO}/releases?per_page=30", aktuelle_version))
+        schluessel, privat = "browser_download_url", False
+    kandidaten = []
+    for rel in daten:
+        if rel.get("draft"):
+            continue
+        dateien = {a["name"]: a[schluessel] for a in rel.get("assets", [])}
+        if APP_ZIP in dateien and APP_ZIP + ".sha256" in dateien:
+            kandidaten.append((rel, dateien))
+    if not kandidaten:
+        return check(aktuelle_version)
+    rel, dateien = max(kandidaten, key=lambda k: _v(k[0].get("tag_name")))
+    neueste = (rel.get("tag_name") or "").lstrip("vV")
+    beta = bool(rel.get("prerelease")) or ist_beta(neueste)
+    info = {"available": _v(neueste) > _v(aktuelle_version), "current": aktuelle_version, "latest": neueste,
+            "notes": rel.get("body") or "", "page": rel.get("html_url"), "privat": privat, "beta": beta,
+            "setup_url": dateien.get(SETUP_ASSET), "sha_url": dateien.get(SETUP_ASSET + ".sha256"),
+            "zip": {"version": neueste, "zip_url": dateien[APP_ZIP], "sha_url": dateien[APP_ZIP + ".sha256"],
+                    "privat": privat}}
+    if not beta and not info["setup_url"]:
+        info["beta"] = True        # ohne Installer: direkt einspielen
+    return info

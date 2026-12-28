@@ -127,6 +127,7 @@ DEFAULT_CONFIG = {
     "stt_stufe": "google",       # Spracherkennung: google | klein (lokal, schnell) | genau (lokal, besser im Deutschen)
     "handy_benachrichtigung": "",  # Home-Assistant-Dienst fuers Handy, z. B. mobile_app_pixel_7 (pro Profil)
     "einrichtung_fertig": False,   # Ersteinrichtung beim ersten Start
+    "beta_updates": False,       # auch Testversionen (Beta) installieren
     "update_pause_bis": "",      # nach "zurueck zu frueherer Version": automatische Updates erst ueber dieser Version
     "zuhoer_sekunden": 7,        # so lange wartet er nach seiner Antwort, ob du etwas sagst
     "zuhoer_ton": False,         # leiser Ton, wenn er weiter zuhoert
@@ -3258,7 +3259,7 @@ class App(ctk.CTk):
 
         def pruefen():
             try:
-                info = updater.check(APP_VERSION)
+                info = update_pruefen_info()
             except Exception as e:
                 if not still:
                     self.im_ui(lambda f=e: messagebox.showerror(APP_NAME, f"Update-Pruefung fehlgeschlagen: {f}", parent=self))
@@ -3283,7 +3284,7 @@ class App(ctk.CTk):
         if self.state() == "withdrawn":
             self.fenster_zeigen()
         notizen = info["notes"].strip()
-        text = (f"Version {info['latest']} ist verfuegbar (installiert: {info['current']}).\n\n"
+        text = (f"{'Beta-' if info.get('beta') else ''}Version {info['latest']} ist verfuegbar (installiert: {info['current']}).\n\n"
                 + (notizen[:1200] + "\n\n" if notizen else "")
                 + "Jetzt aktualisieren? Jarvis wird dafuer kurz beendet und danach neu gestartet. "
                   "Einstellungen und Gedaechtnis bleiben erhalten.")
@@ -3299,12 +3300,19 @@ class App(ctk.CTk):
 
         def laden():
             try:
-                pfad = updater.download_setup(info, self.status)
+                if info.get("beta"):
+                    # Beta: Programm-ZIP direkt einspielen (der Installer laedt immer die neueste fertige Version)
+                    pfad = updater.zurueck_laden(info["zip"], self.status)
+                else:
+                    pfad = updater.download_setup(info, self.status)
             except Exception as e:
                 self.im_ui(lambda f=e: messagebox.showerror(APP_NAME, f"Update fehlgeschlagen: {f}", parent=self))
                 self.im_ui(self.lauscher_fortsetzen)
                 return
-            updater.run_setup(pfad)   # der Installer startet Jarvis danach automatisch neu
+            if info.get("beta"):
+                updater.zurueck_installieren(pfad)
+            else:
+                updater.run_setup(pfad)   # der Installer startet Jarvis danach automatisch neu
             self.im_ui(self.beenden)
 
         threading.Thread(target=laden, daemon=True).start()
@@ -3319,7 +3327,7 @@ class App(ctk.CTk):
             return (f"Ich laufe gerade aus dem Quellcode, {anrede}, Version {APP_VERSION}. Updates spiele ich nur in der "
                     "installierten Version selbst ein. Einen Neustart kann ich trotzdem machen.")
         try:
-            info = updater.check(APP_VERSION)
+            info = update_pruefen_info()
         except Exception as e:
             return f"Ich konnte GitHub gerade nicht erreichen, {anrede}. Fehler: {e}"
         if not info["available"]:
@@ -5821,6 +5829,13 @@ class EinstellungsFenster(ctk.CTkToplevel):
         self.update_box = ctk.CTkCheckBox(rahmen, text="Beim Start automatisch nach Updates suchen (GitHub)",
                                           variable=self.update_var)
         self.update_box.pack(anchor="w", padx=8, pady=(10, 0))
+        self.beta_var = ctk.BooleanVar(value=bool(cfg.get("beta_updates", False)))
+        ctk.CTkCheckBox(rahmen, text="Beta-Updates erhalten (Testversionen mit neuen Funktionen, koennen Fehler haben)",
+                        variable=self.beta_var).pack(anchor="w", padx=8, pady=(6, 0))
+        ctk.CTkLabel(rahmen, text=f"Installiert: {APP_VERSION}" + (" (Beta)" if "-" in APP_VERSION else "") +
+                     ". Haken weg: du bleibst auf deiner Version, bis eine neuere fertige Version kommt - oder gehst "
+                     "unten ueber 'Fruehere Version' zurueck.", text_color="gray", anchor="w", justify="left",
+                     wraplength=480).pack(fill="x", padx=8)
         self.zugang_bereich(rahmen)
 
         self.system_extras(rahmen)
@@ -6403,6 +6418,7 @@ class EinstellungsFenster(ctk.CTkToplevel):
         cfg["neugierig"] = bool(self.neugier_var.get())
         cfg["im_hintergrund_starten"] = bool(self.hintergrund_var.get())
         cfg["auto_update"] = bool(self.update_var.get())
+        cfg["beta_updates"] = bool(self.beta_var.get())
         try:
             cfg["sprechpause"] = max(0.6, min(4.0, float(str(cfg.get("sprechpause", 1.4)).replace(",", "."))))
         except ValueError:
@@ -8343,6 +8359,15 @@ def selbsttest():
     except Exception:
         pass
     return fehler == 0
+
+
+def update_pruefen_info():
+    """Update-Pruefung je nach Kanal: fertige Versionen oder (mit Beta-Haekchen) auch Testversionen."""
+    import updater
+
+    if load_config().get("beta_updates"):
+        return updater.check_beta(APP_VERSION)
+    return updater.check(APP_VERSION)
 
 
 def waechter_hauptprogramm():

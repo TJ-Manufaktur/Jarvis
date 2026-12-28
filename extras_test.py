@@ -193,6 +193,25 @@ def updater_pruefen():
             {"tag_name": "v1.14.0", "draft": True, "assets": []}]).encode()
         liste = updater.versionen("1.16.0")
         assert [e["version"] for e in liste] == ["1.15.0"] and liste[0]["zip_url"] == "z15" and liste[0]["datum"] == "2026-12-28"
+        # Beta-Kanal: Versionen vergleichen und die neueste Vorabversion finden
+        assert updater._v("1.17.0-beta.1") > updater._v("1.16.0") and updater._v("1.17.0") > updater._v("1.17.0-beta.9")
+        assert updater._v("1.17.0-beta.2") > updater._v("1.17.0-beta.1") and updater._v("v1.16.0") == updater._v("1.16.0")
+        beta_liste = [
+            {"tag_name": "v1.17.0-beta.2", "prerelease": True,
+             "assets": [{"name": "Jarvis-app.zip", "browser_download_url": "zb2"},
+                        {"name": "Jarvis-app.zip.sha256", "browser_download_url": "sb2"},
+                        {"name": "Jarvis-Setup.exe", "browser_download_url": "setup-b2"}]},
+            {"tag_name": "v1.16.0", "assets": [{"name": "Jarvis-app.zip", "browser_download_url": "z16"},
+                                               {"name": "Jarvis-app.zip.sha256", "browser_download_url": "s16"},
+                                               {"name": "Jarvis-Setup.exe", "browser_download_url": "setup16"}]}]
+        updater._get = lambda url, v, timeout=20: json.dumps(beta_liste).encode()
+        info = updater.check_beta("1.16.0")
+        assert info["available"] and info["beta"] and info["latest"] == "1.17.0-beta.2" and info["zip"]["zip_url"] == "zb2", info
+        assert not updater.check_beta("1.17.0-beta.2")["available"]
+        beta_liste.insert(0, {"tag_name": "v1.17.0", "assets": beta_liste[1]["assets"][:2] + [
+            {"name": "Jarvis-Setup.exe", "browser_download_url": "setup17"}]})
+        info = updater.check_beta("1.17.0-beta.2")
+        assert info["available"] and not info["beta"] and info["setup_url"] == "setup17", info      # fertige Version ueber Installer
     finally:
         updater._get, updater.code_lesen = alt_get, alt_code
 
