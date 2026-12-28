@@ -1,5 +1,10 @@
 # Änderungen
 
+## 1.16.3
+- Lokale KI (Ollama): deutlich schnellere Antworten, weil Modelle wie Qwen nicht mehr vor jeder Antwort lange nachdenken
+- Lokale KI (Ollama): Jarvis schickt nur noch die Werkzeuge mit, die zur Frage passen, und lädt weitere bei Bedarf nach
+- Neues Standardmodell für Ollama: qwen3.5:9b (bestehende Einstellungen bleiben)
+
 ## 1.16.2
 - Pakete aus mehreren Postfächern: In Einstellungen → Dienste beliebig viele E-Mail-Adressen eintragen (bis zu 6), „Wo ist mein Paket?“ schaut in alle
 - Flüssigeres Sprechen: keine längeren Pausen mehr zwischen den Sätzen – die Stimme läuft jetzt durchgehend
