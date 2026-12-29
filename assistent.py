@@ -67,6 +67,9 @@ DEFAULT_CONFIG = {
     "api_key": "",
     "model": "gemini-3.5-flash-lite",
     "lokal_nachdenken": False,   # Ollama-Modelle (Qwen, Gemma) vor der Antwort "nachdenken" lassen (langsamer)
+    "mac_aktiv": False,          # Ollama auf dem Mac im Heimnetz nutzen (entfernte_ki.py), dieser PC ist die Reserve
+    "mac_adresse": "",           # name@ip-adresse fuer SSH
+    "mac_modell": "qwen3.5:35b",
     "lokal_werkzeuge_sparen": True,   # Ollama: nur passende Werkzeuge mitschicken (werkzeugwahl.py), False = immer alle
     "ha_url": "http://homeassistant.local:8123",
     "ha_token": "",
@@ -390,7 +393,7 @@ def ha_geschuetzt(domain, service, entity_id):
 SPOTIFY_DATEI = "spotify_config.json"
 GEHEIME_DATEIEN = {SPOTIFY_DATEI, "spotify_token.json", "chatgpt_token.json", "zugangscode.txt",
                    "kalender_zugang.json", "kalender_google_token.json", "google_client.json", "twitch_token.json",
-                   "postfach_zugang.json", "boxen.json"}
+                   "postfach_zugang.json", "boxen.json", "mac_schluessel"}
 
 
 def spotify_pfad():
@@ -1595,6 +1598,23 @@ def alle_werkzeuge():
         return TOOLS
 
 
+_MAC_VERBINDUNG = None
+_MAC_SPERRE = threading.Lock()
+
+
+def mac_verbindung(melden=None):
+    """Die eine Verbindung zur KI auf dem Mac (entfernte_ki.py)."""
+    global _MAC_VERBINDUNG
+    import entfernte_ki
+
+    with _MAC_SPERRE:
+        if _MAC_VERBINDUNG is None:
+            _MAC_VERBINDUNG = entfernte_ki.Verbindung(daten_ordner(), load_config)
+        if melden:
+            _MAC_VERBINDUNG.melden = melden
+        return _MAC_VERBINDUNG
+
+
 KRITISCHE_HA_DOMAINS = {"lock", "alarm_control_panel", "cover", "garage_door"}
 
 
@@ -2018,6 +2038,17 @@ class Assistent:
             import werkzeugwahl
 
             nutzlast["tools"] = werkzeugwahl.auswahl(nutzlast["tools"], nachrichten)
+        if anbieter == "ollama":
+            import entfernte_ki
+
+            if entfernte_ki.Verbindung.aktiv(cfg):
+                r = self._auf_dem_mac(cfg, nutzlast, lang)
+                if r is not None:
+                    return self._auswerten(r)
+                try:
+                    nutzlast["model"] = entfernte_ki.reserve_modell(cfg)
+                except entfernte_ki.EntferntFehler as e:
+                    raise RuntimeError(str(e))
         versuch = 0
         while True:
             try:
@@ -2030,6 +2061,25 @@ class Assistent:
                                        "Einstellungen ein schnelleres Modell bzw. einen anderen Anbieter waehlen.")
                 self.ui.status("Keine Antwort, versuche es noch einmal ...")
         return self._auswerten(r)
+
+    def _auf_dem_mac(self, cfg, nutzlast, lang=False):
+        """Antwort vom Ollama auf dem Mac oder None, wenn dieser PC uebernehmen soll."""
+        verbindung = mac_verbindung()
+        ziel = verbindung.ziel(cfg)
+        if not ziel:
+            return None
+        try:
+            r = self._senden(ziel[0] + "/v1/chat/completions", cfg, {**nutzlast, "model": ziel[1]}, lang)
+        except requests.exceptions.Timeout:
+            verbindung.ausgefallen("Der Mac braucht zu lange.", pause=120)
+            return None
+        except requests.exceptions.RequestException:
+            verbindung.ausgefallen()
+            return None
+        if r.status_code == 404 or r.status_code >= 500:    # Modell weg oder Ollama ueberlastet
+            verbindung.ausgefallen("Ollama auf dem Mac meldet einen Fehler.", pause=30)
+            return None
+        return r
 
     def _senden(self, adresse, cfg, nutzlast, lang=False):
         return requests.post(
@@ -3249,6 +3299,7 @@ class App(ctk.CTk):
         self.hud_server = hud_server_starten(cfg.get("hud_port", 8765))
         self.stream_chat = StreamChat(self)
         self.after(3000, self.stream_chat.neu_starten)
+        mac_verbindung(self.status).starten()
         self.tray = tray_starten(self)
         self.protocol("WM_DELETE_WINDOW", self.schliessen_geklickt)
         hud_setzen(zustand="bereit", frage="", antwort="")
@@ -3654,6 +3705,8 @@ class App(ctk.CTk):
         import waechter
 
         waechter.sauber_beendet(daten_ordner())
+        if _MAC_VERBINDUNG:
+            _MAC_VERBINDUNG.beenden()
         if self.box_server:
             self.box_server.beenden()
         if self.hud_server:
@@ -5701,6 +5754,7 @@ class EinstellungsFenster(ctk.CTkToplevel):
                         variable=self.neugier_var).pack(anchor="w", padx=8, pady=(6, 0))
         rahmen = seiten["KI"]
         feld("model", "Modell (wird beim Wechsel des Anbieters automatisch gesetzt)")
+        self.mac_bereich(rahmen, cfg, feld)
         rahmen = seiten["Persoenlichkeit"]
         feld("name", "Name des Assistenten")
         ctk.CTkLabel(rahmen, text=f"Persoenliche Einstellungen (Anrede, Charakter, Wetter-Ort, ...) gelten fuer das Profil: "
@@ -6070,6 +6124,88 @@ class EinstellungsFenster(ctk.CTkToplevel):
             self._chatgpt_spaeter(text)
 
         threading.Thread(target=arbeiten, daemon=True).start()
+
+    # --- KI auf dem Mac
+    def mac_bereich(self, rahmen, cfg, feld):
+        ctk.CTkLabel(rahmen, text="KI auf dem Mac", font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=8, pady=(16, 0))
+        ctk.CTkLabel(rahmen, text="Ollama rechnet auf einem Mac im Heimnetz, Jarvis bleibt hier. Antwortet der Mac nicht, "
+                                  "uebernimmt automatisch das beste Ollama-Modell auf diesem PC. Als KI-Anbieter oben Ollama "
+                                  "waehlen. Auf dem Mac einmal unter Systemeinstellungen > Allgemein > Freigaben die "
+                                  "'Entfernte Anmeldung' einschalten.", text_color="gray", anchor="w", justify="left",
+                     wraplength=480).pack(fill="x", padx=8)
+        self.mac_aktiv_var = ctk.BooleanVar(value=bool(cfg.get("mac_aktiv", False)))
+        ctk.CTkCheckBox(rahmen, text="KI auf dem Mac nutzen", variable=self.mac_aktiv_var).pack(anchor="w", padx=8, pady=(8, 0))
+        feld("mac_adresse", "Adresse (Benutzername auf dem Mac und IP-Adresse, z. B. tom@192.168.178.20)")
+        feld("mac_modell", "Modell auf dem Mac")
+        knoepfe = ctk.CTkFrame(rahmen, fg_color="transparent")
+        knoepfe.pack(fill="x", padx=8, pady=6)
+        ctk.CTkButton(knoepfe, text="1. Koppeln", width=110, command=self.mac_koppeln).pack(side="left")
+        ctk.CTkButton(knoepfe, text="2. Testen", width=90, fg_color="#0b3a4a", hover_color="#145b73",
+                      command=self.mac_testen).pack(side="left", padx=6)
+        ctk.CTkButton(knoepfe, text="Reserve-Modell laden", width=160, fg_color="#0b3a4a", hover_color="#145b73",
+                      command=self.mac_reserve_laden).pack(side="left")
+        self.mac_zustand = ctk.CTkLabel(rahmen, text="", anchor="w", justify="left", wraplength=480, text_color="gray")
+        self.mac_zustand.pack(fill="x", padx=8)
+
+    def _mac_arbeiten(self, text, funktion):
+        """funktion im Hintergrund ausfuehren, ihr Ergebnis (Text) anzeigen."""
+        def zeigen(t):
+            def setzen():
+                if self.winfo_exists():
+                    self.mac_zustand.configure(text=t)
+            self.master.im_ui(setzen)
+
+        def arbeiten():
+            try:
+                ergebnis = funktion(zeigen)
+            except Exception as e:
+                ergebnis = str(e)
+            zeigen(ergebnis)
+
+        self.mac_zustand.configure(text=text)
+        threading.Thread(target=arbeiten, daemon=True).start()
+
+    def mac_koppeln(self):
+        import entfernte_ki
+
+        adresse = self.felder["mac_adresse"].get()
+
+        def arbeiten(zeigen):
+            entfernte_ki.koppeln(adresse, daten_ordner())
+            return "Gekoppelt. Jetzt 'Testen' klicken, dann das Haekchen setzen und speichern."
+
+        self._mac_arbeiten("Im neuen Fenster den Fingerabdruck mit 'yes' bestaetigen und das Mac-Passwort eingeben. Beim "
+                           "Tippen bleibt es unsichtbar, Jarvis sieht es nicht.", arbeiten)
+
+    def mac_testen(self):
+        import entfernte_ki
+
+        cfg = {"mac_adresse": self.felder["mac_adresse"].get(), "mac_modell": self.felder["mac_modell"].get()}
+        lokal = {"model": self.felder["model"].get()}
+
+        def arbeiten(zeigen):
+            probe = entfernte_ki.Verbindung(daten_ordner(), dict)
+            try:
+                mac = f"Mac ok: {probe.modell}." if probe.pruefen(cfg) else f"Mac: {probe.grund}"
+            finally:
+                probe.beenden()
+            try:
+                return f"{mac} Reserve auf diesem PC: {entfernte_ki.reserve_modell(lokal)}."
+            except entfernte_ki.EntferntFehler as e:
+                return f"{mac} Reserve: {e}"
+
+        self._mac_arbeiten("Teste ...", arbeiten)
+
+    def mac_reserve_laden(self):
+        import entfernte_ki
+
+        def arbeiten(zeigen):
+            modell = entfernte_ki.empfehlung(entfernte_ki.grafikspeicher_gb())
+            zeigen(f"Lade {modell} ...")
+            entfernte_ki.modell_laden(modell, zeigen)
+            return f"{modell} ist als Reserve bereit."
+
+        self._mac_arbeiten("Pruefe die Grafikkarte ...", arbeiten)
 
     def chatgpt_trennen(self):
         def arbeiten():
@@ -6473,6 +6609,15 @@ class EinstellungsFenster(ctk.CTkToplevel):
             cfg[k] = e.get().strip()
         cfg["anbieter"] = self.anbieter_namen.get(self.anbieter_var.get(), "gemini")
         cfg["chatgpt_hintergrund"] = bool(self.chatgpt_hintergrund_var.get())
+        cfg["mac_aktiv"] = bool(self.mac_aktiv_var.get())
+        cfg["mac_modell"] = cfg.get("mac_modell") or DEFAULT_CONFIG["mac_modell"]
+        if cfg["mac_aktiv"]:
+            import entfernte_ki
+
+            try:
+                cfg["mac_adresse"] = entfernte_ki.adresse_pruefen(cfg.get("mac_adresse"))
+            except entfernte_ki.EntferntFehler as e:
+                raise ValueError(str(e))
         cfg["folgefragen"] = bool(self.folge_var.get())
         try:
             cfg["folge_sekunden"] = max(2, min(15, int(float(str(cfg.get("folge_sekunden") or 5).replace(",", ".")))))
@@ -6722,6 +6867,8 @@ class EinstellungsFenster(ctk.CTkToplevel):
         self.master.wallpaper_geaendert(alt, cfg)
         if any(alt.get(k) != cfg.get(k) for k in ("eigenes_wort", "picovoice_key", "mikrofon_geraet")):
             self.master.lauscher_neu_starten()
+        if any(alt.get(k) != cfg.get(k) for k in ("anbieter", "mac_aktiv", "mac_adresse", "mac_modell")):
+            mac_verbindung().neu_pruefen()
         if any(alt.get(k) != cfg.get(k) for k in ("twitch_aktiv", "twitch_client_id")):
             self.master.stream_chat.neu_starten()
         self.destroy()
@@ -8237,6 +8384,44 @@ def selbsttest():
         return f"Ollama: {len(gesendet[0]['tools'])} statt {len(TOOLS)} Werkzeuge bei einer Wetterfrage"
 
     pruefe("Lokale KI: Werkzeug-Vorauswahl", werkzeugwahl_pruefen)
+
+    def mac_ki_pruefen():
+        import types
+
+        import entfernte_ki
+        import entfernte_ki_test
+
+        assert entfernte_ki_test.pruefen()
+        assert "mac_schluessel" in GEHEIME_DATEIEN
+        # Kompletter Weg: Mac antwortet, faellt mitten in der Anfrage aus, dieser PC uebernimmt
+        gesendet, zustand = [], {"mac": True}
+        verbindung = types.SimpleNamespace(
+            ziel=lambda cfg: ("http://mac", "gross") if zustand["mac"] else None,
+            ausgefallen=lambda *a, **k: zustand.update(mac=False))
+
+        class Probe(Assistent):
+            def _senden(self, adresse, cfg, nutzlast, lang=False):
+                gesendet.append((adresse.split("/v1")[0], nutzlast["model"]))
+                if len(gesendet) == 2:
+                    raise requests.exceptions.ConnectionError("weg")
+                return types.SimpleNamespace(status_code=200, json=lambda: {"choices": [{"message": {"content": "ok"}}]})
+
+        alt = globals()["mac_verbindung"], entfernte_ki.reserve_modell
+        globals()["mac_verbindung"], entfernte_ki.reserve_modell = lambda *a: verbindung, lambda cfg: "klein"
+        try:
+            cfg = {"anbieter": "ollama", "model": "x", "mac_aktiv": True, "mac_adresse": "a@b"}
+            probe = Probe(types.SimpleNamespace(status=lambda t: None))
+            for _ in range(3):
+                assert probe.api(cfg, [{"role": "user", "content": "Hallo"}])["content"] == "ok"
+            probe.api({**cfg, "mac_aktiv": False}, [{"role": "user", "content": "Hallo"}])
+        finally:
+            globals()["mac_verbindung"], entfernte_ki.reserve_modell = alt
+        lokal = "http://localhost:11434"
+        assert gesendet == [("http://mac", "gross"), ("http://mac", "gross"), (lokal, "klein"), (lokal, "klein"),
+                            (lokal, "x")], gesendet
+        return "Tunnel, Modellauswahl, Umschalten auf diesen PC und zurueck (simuliert)"
+
+    pruefe("KI auf dem Mac mit Reserve", mac_ki_pruefen)
 
     def medien_pruefen():
         import medien_test
