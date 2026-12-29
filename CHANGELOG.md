@@ -1,5 +1,10 @@
 # Änderungen
 
+## 1.18.0-beta.1
+- Beta: Lokale Jarvis-Stimme – eine eigene, selbst entworfene Stimme (Qwen3-TTS), berechnet auf deiner NVIDIA-Grafikkarte, ohne Internet. Einrichten unter Einstellungen → Sprache → „Jarvis-Stimme lokal (Beta)“ (einmalig ca. 8 bis 12 GB), danach als Stimme „Jarvis lokal“ wählen
+- Ohne Vorlage entwirft Jarvis die Stimme beim ersten Start selbst; eine selbst entworfene Vorlage (z. B. vom Mac) kann übernommen werden
+- Solange die lokale Stimme noch lädt, spricht Florian
+
 ## 1.17.4
 - Klang der Stimme (Einstellungen → Sprache): Equalizer einfach (Bass, Mitten, Höhen) oder detailliert (10 Bänder), dazu Raum, KI-Schimmer und Kompressor
 - Voreinstellungen „Film-KI (Jarvis-Stil)“, „Film-KI dezent“, „Film-KI im Helm“, „Warm“, „Klar“ und „Funk“ – am besten mit Brian oder Andrew, Sprechtempo -4% und Stimmhöhe -3Hz
