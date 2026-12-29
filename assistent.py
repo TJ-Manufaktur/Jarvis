@@ -7169,13 +7169,15 @@ class EinstellungsFenster(ctk.CTkToplevel):
     def _qwen_einrichten(self):
         import qwen_stimme
 
-        if not messagebox.askyesno(APP_NAME, "Jetzt die lokale Jarvis-Stimme einrichten?\n\nEs oeffnet sich ein Fenster, das "
+        index, beschreibung, warnung = qwen_stimme.pytorch_wahl(qwen_stimme.grafikkarte())
+        if not messagebox.askyesno(APP_NAME, f"Erkannt: {beschreibung}." + (f"\n{warnung}" if warnung else "") +
+                                   "\n\nJetzt die lokale Jarvis-Stimme einrichten?\n\nEs oeffnet sich ein Fenster, das "
                                    "PyTorch, Qwen3-TTS und das Sprachmodell laedt (ca. 8 bis 12 GB, kann je nach Internet "
                                    "eine Weile dauern). Ablage: %LOCALAPPDATA%\\Jarvis\\qwen_tts", parent=self):
             return
         try:
             qwen_stimme.stoppen()
-            qwen_stimme.einrichten()
+            qwen_stimme.einrichten(index)
             self.qwen_zustand.configure(text="Einrichtung laeuft im eigenen Fenster ...")
         except Exception as e:
             messagebox.showerror(APP_NAME, str(e), parent=self)

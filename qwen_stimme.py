@@ -85,16 +85,16 @@ try {
   Remove-Item "$o\uv_entpackt" -Recurse -Force; Remove-Item "$o\uv.zip" -Force
   $env:UV_PYTHON_INSTALL_DIR = "$o\python"; $env:UV_CACHE_DIR = "$o\cache"
   Schritt "Python 3.12 und eigene Umgebung"
-  & "$o\uv.exe" venv --python 3.12 "$o\venv"; Pruefen "Umgebung anlegen"
+  & "$o\uv.exe" venv --clear --python 3.12 "$o\venv"; Pruefen "Umgebung anlegen"   # neu, damit PyTorch passend getauscht wird
   $py = "$o\venv\Scripts\python.exe"
-  Schritt "PyTorch fuer NVIDIA-Grafikkarten (gross)"
-  & "$o\uv.exe" pip install --python $py torch torchaudio --index-url https://download.pytorch.org/whl/cu128; Pruefen "PyTorch"
+  Schritt "PyTorch passend zur Grafikkarte (gross): $env:JARVIS_TORCH_INDEX"
+  & "$o\uv.exe" pip install --python $py torch torchaudio --index-url $env:JARVIS_TORCH_INDEX; Pruefen "PyTorch"
   Schritt "Qwen3-TTS"
   $tv = & $py -c "import torch, torchaudio; print('torch==' + torch.__version__); print('torchaudio==' + torchaudio.__version__)"
   Set-Content "$o\festhalten.txt" $tv          # PyTorch mit Grafikkarten-Unterstuetzung nicht ersetzen lassen
   & "$o\uv.exe" pip install --python $py "qwen-tts==0.1.1" soundfile --constraint "$o\festhalten.txt" `
-      --extra-index-url https://download.pytorch.org/whl/cu128 --index-strategy unsafe-best-match; Pruefen "qwen-tts"
-  & $py -c "import torch; print('Grafikkarte:', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'KEINE - es wird sehr langsam')"
+      --extra-index-url $env:JARVIS_TORCH_INDEX --index-strategy unsafe-best-match; Pruefen "qwen-tts"
+  & $py -c "import torch; ok = torch.cuda.is_available(); print('Grafikkarte:', torch.cuda.get_device_name(0) + ' (' + str(torch.version.cuda) + ')' if ok else 'KEINE - es wird sehr langsam'); ok and torch.ones(1, device='cuda').add_(1)"; Pruefen "Grafikkarten-Test"
   $env:HF_HOME = "$o\hf"
   Schritt "Sprachmodell laden (ca. 4,5 GB)"
   & $py -c "from huggingface_hub import snapshot_download as s; s('Qwen/Qwen3-TTS-12Hz-1.7B-Base')"; Pruefen "Modell"
@@ -112,7 +112,64 @@ Read-Host "Enter druecken zum Schliessen"
 """
 
 
-def einrichten():
+PYTORCH = "https://download.pytorch.org/whl/"
+
+
+def grafikkarte():
+    """NVIDIA-Karte ueber nvidia-smi: {'name', 'cc' (z. B. 8.6), 'cuda' (hoechste CUDA-Version des Treibers)} oder None."""
+    try:
+        r = subprocess.run(["nvidia-smi", "--query-gpu=name,compute_cap", "--format=csv,noheader"], capture_output=True,
+                           text=True, timeout=15, creationflags=KEIN_FENSTER if sys.platform == "win32" else 0)
+        kopf = subprocess.run(["nvidia-smi"], capture_output=True, text=True, timeout=15,
+                              creationflags=KEIN_FENSTER if sys.platform == "win32" else 0)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return grafikkarte_lesen(r.stdout, kopf.stdout)
+
+
+def grafikkarte_lesen(abfrage, kopf):
+    import re
+
+    zeile = (abfrage or "").strip().splitlines()[0] if (abfrage or "").strip() else ""
+    if "," not in zeile:
+        return None
+    name, cc = (x.strip() for x in zeile.rsplit(",", 1))
+    try:
+        cc = float(cc)
+    except ValueError:
+        cc = None
+    m = re.search(r"CUDA Version:\s*([\d.]+)", kopf or "")
+    cuda = float(m.group(1)) if m else None
+    return {"name": name, "cc": cc, "cuda": cuda}
+
+
+def pytorch_wahl(karte):
+    """Passende PyTorch-Variante -> (Index-Adresse, Beschreibung, Warnung oder "").
+    Maxwell/Pascal/Volta (5.0-7.0): nur noch CUDA 12.6. Turing und neuer (ab 7.5): CUDA 13.x, sonst 12.8.
+    Der Treiber muss die CUDA-Version koennen (nvidia-smi 'CUDA Version')."""
+    if not karte or karte.get("cc") is None:
+        return PYTORCH + "cpu", "ohne Grafikkarte (Prozessor)", ("Keine NVIDIA-Grafikkarte erkannt - die Stimme wird sehr "
+                                                                 "langsam. Treiber installiert?")
+    cc, cuda, name = karte["cc"], karte.get("cuda") or 0, karte.get("name", "NVIDIA")
+    if cc < 5.0:
+        return PYTORCH + "cpu", f"{name}: zu alt fuer PyTorch (Prozessor)", "Diese Grafikkarte ist zu alt - sehr langsam."
+    if cc < 7.5:                                          # Maxwell, Pascal (GTX 10xx), Volta
+        warnung = "" if cuda >= 12.6 else "Grafikkartentreiber ist zu alt (braucht CUDA 12.6) - bitte aktualisieren."
+        return PYTORCH + "cu126", f"{name} (Architektur {cc}): PyTorch mit CUDA 12.6", warnung
+    if cuda >= 13.2:
+        return PYTORCH + "cu132", f"{name} (Architektur {cc}): PyTorch mit CUDA 13.2", ""
+    if cuda >= 13.0:
+        return PYTORCH + "cu130", f"{name} (Architektur {cc}): PyTorch mit CUDA 13.0", ""
+    if cuda >= 12.8:
+        return PYTORCH + "cu128", f"{name} (Architektur {cc}): PyTorch mit CUDA 12.8", ""
+    if cc >= 12.0:                                        # RTX 50xx braucht mindestens CUDA 12.8
+        return PYTORCH + "cu128", f"{name} (Architektur {cc}): PyTorch mit CUDA 12.8", \
+            "Grafikkartentreiber ist zu alt fuer diese Karte - bitte aktualisieren."
+    return PYTORCH + "cu126", f"{name} (Architektur {cc}): PyTorch mit CUDA 12.6", \
+        "Neuerer Grafikkartentreiber waere schneller (CUDA 12.8 oder neuer)."
+
+
+def einrichten(index=None):
     """Oeffnet ein sichtbares PowerShell-Fenster, das alles laedt. Kehrt sofort zurueck."""
     if sys.platform != "win32":
         raise RuntimeError("Die lokale Jarvis-Stimme gibt es nur unter Windows mit NVIDIA-Grafikkarte.")
@@ -120,7 +177,9 @@ def einrichten():
     (o / "eingerichtet.txt").unlink(missing_ok=True)
     skript = o / "einrichten.ps1"
     skript.write_text(EINRICHTEN_PS1, encoding="utf-8-sig")
-    umgebung = dict(os.environ, JARVIS_QWEN_ORDNER=str(o), JARVIS_UV_URL=UV_URL, JARVIS_UV_SHA=UV_SHA256)
+    index = index or pytorch_wahl(grafikkarte())[0]
+    umgebung = dict(os.environ, JARVIS_QWEN_ORDNER=str(o), JARVIS_UV_URL=UV_URL, JARVIS_UV_SHA=UV_SHA256,
+                    JARVIS_TORCH_INDEX=index)
     subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(skript)],
                      env=umgebung, creationflags=NEUES_FENSTER)
 

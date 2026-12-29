@@ -59,6 +59,10 @@ class NachgebauterServer:
         self.server.server_close()
 
 
+def quelle_text():
+    return q.server_quelle().read_text(encoding="utf-8")
+
+
 def pruefen():
     alt = q.ADRESSE
     try:
@@ -84,7 +88,21 @@ def pruefen():
         assert q.modell_name("0.6B").endswith("0.6B-Base") and q.modell_name("quatsch").endswith("1.7B-Base")
         s.beenden()
         # Einrichtungs-Skript: uv nur mit gepruefter Pruefsumme, PyTorch fuer NVIDIA, Grafikkarten-PyTorch festgehalten
-        assert "Get-FileHash" in q.EINRICHTEN_PS1 and "cu128" in q.EINRICHTEN_PS1 and "--constraint" in q.EINRICHTEN_PS1
+        # PyTorch passend zur Grafikkarte
+        kopf = "| NVIDIA-SMI 581.15   Driver Version: 581.15   CUDA Version: 13.2 |"
+        karte = q.grafikkarte_lesen("NVIDIA GeForce RTX 3060, 8.6\n", kopf)
+        assert karte == {"name": "NVIDIA GeForce RTX 3060", "cc": 8.6, "cuda": 13.2}
+        assert q.pytorch_wahl(karte)[0].endswith("/cu132") and not q.pytorch_wahl(karte)[2]
+        assert q.pytorch_wahl(dict(karte, cuda=12.8))[0].endswith("/cu128")
+        pascal = q.grafikkarte_lesen("NVIDIA GeForce GTX 1080 Ti, 6.1", kopf)
+        assert q.pytorch_wahl(pascal)[0].endswith("/cu126") and "6.1" in q.pytorch_wahl(pascal)[1]
+        assert q.pytorch_wahl(dict(pascal, cuda=12.2))[2]                  # Treiber zu alt -> Hinweis
+        assert q.pytorch_wahl(dict(karte, cc=12.0, cuda=12.6))[0].endswith("/cu128")   # RTX 50xx
+        assert q.pytorch_wahl(None)[0].endswith("/cpu") and q.pytorch_wahl(None)[2]
+        assert q.grafikkarte_lesen("", "") is None
+        assert "$env:JARVIS_TORCH_INDEX" in q.EINRICHTEN_PS1 and "cu128;" not in q.EINRICHTEN_PS1
+        assert "get_device_capability" in quelle_text()
+        assert "Get-FileHash" in q.EINRICHTEN_PS1 and "--constraint" in q.EINRICHTEN_PS1
         assert len(q.UV_SHA256) == 64 and q.UV_URL.startswith("https://files.pythonhosted.org/")
         assert q.server_quelle().name == "qwen_server.py" and q.server_quelle().exists()
         quelle = q.server_quelle().read_text(encoding="utf-8")

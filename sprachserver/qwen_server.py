@@ -52,7 +52,10 @@ def _laden(name):
     from qwen_tts import Qwen3TTSModel
 
     if torch.cuda.is_available():
-        geraet, dtype = "cuda:0", torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+        haupt, _ = torch.cuda.get_device_capability(0)
+        # Ampere und neuer: bfloat16; Volta/Turing: float16; Maxwell/Pascal: float32 (float16 ist dort sehr langsam)
+        dtype = torch.bfloat16 if haupt >= 8 else (torch.float16 if haupt >= 7 else torch.float32)
+        geraet = "cuda:0"
     else:
         geraet, dtype = "cpu", torch.float32
     ZUSTAND["geraet"] = (torch.cuda.get_device_name(0) if geraet != "cpu" else "Prozessor (langsam)")
