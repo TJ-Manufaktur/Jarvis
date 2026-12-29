@@ -1,5 +1,11 @@
 # Änderungen
 
+## 1.17.3
+- Kein Einfrieren mehr: Ist die Online-Stimme nicht erreichbar, läuft die Windows-Ersatzstimme jetzt getrennt von Jarvis – die Texteingabe bleibt immer nutzbar (vorher manchmal erst nach einem Neustart)
+- Neue Frage tippen, während Jarvis spricht: Er hört auf und beantwortet die neue Frage
+- Weniger Ausfälle der Online-Stimme: Sprechtempo und Stimmhöhe werden automatisch richtig geschrieben (z. B. „10“ → „+10%“), „&“ wird als „und“ gesprochen, kurze Netzaussetzer werden einmal wiederholt
+- Klappt die Online-Stimme trotzdem nicht, nennt Jarvis den genauen Grund
+
 ## 1.17.2
 - Bildschirm ansehen bei Vollbild: Spiele und Vollbild-Programme sind nicht mehr nur schwarz – Jarvis nimmt den betroffenen Monitor dann über DirectX auf
 - Geschützte Inhalte (z. B. Streaming-Videos mit Kopierschutz) schwärzt Windows absichtlich – Jarvis sagt jetzt, woran es liegt
