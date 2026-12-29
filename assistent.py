@@ -87,6 +87,7 @@ DEFAULT_CONFIG = {
     "stimme": "de-DE-FlorianMultilingualNeural",
     "stimmhoehe": "+0Hz",        # Tonhoehe verstellen klingt schnell kuenstlich - besser bei +0Hz lassen
     "stimmtempo": "+5%",
+    "qwen_modell": "1.7B",             # lokale Jarvis-Stimme: 1.7B (Qualitaet) | 0.6B (schneller)
     "klang_an": False,                 # Klang der Stimme bearbeiten (klang.py: Equalizer, Raum, Schimmer, Kompressor)
     "klang_modus": "einfach",          # einfach (Bass/Mitten/Hoehen) | detailliert (10 Baender)
     "klang_voreinstellung": "Aus",
@@ -2929,7 +2930,7 @@ def _satzweise_sprechen(text, cfg, hud, zustand, marken, sm):
         if qwen_stimme.bereit():
             erzeuger = lambda t, _cfg: qwen_stimme.teil(t)
         else:                                   # startet noch / nicht eingerichtet: diese Antwort mit Florian
-            qwen_stimme.im_hintergrund_starten()
+            qwen_stimme.im_hintergrund_starten(cfg.get("qwen_modell"))
             cfg = dict(cfg, stimme=qwen_stimme.ERSATZ)
 
     def erzeugen():
@@ -3357,7 +3358,7 @@ class App(ctk.CTk):
         if str(load_config().get("stimme", "")).startswith("qwen:"):
             import qwen_stimme
 
-            qwen_stimme.im_hintergrund_starten()   # Modell laden dauert - schon beim Start anfangen
+            qwen_stimme.im_hintergrund_starten(load_config().get("qwen_modell"))   # Laden dauert - gleich anfangen
         self.nach_antwort = None   # z. B. Neustart oder Update, ausgefuehrt nachdem die Antwort gesprochen wurde
         self.bind("<Escape>", lambda e: self.stoppen())
 
@@ -6793,6 +6794,8 @@ class EinstellungsFenster(ctk.CTkToplevel):
             cfg[k] = e.get().strip()
         if hasattr(self, "klang_an_var"):
             self.klang_werte(cfg)
+        if hasattr(self, "qwen_modell_var"):
+            cfg["qwen_modell"] = next((k for k, v in self._qwen_namen.items() if v == self.qwen_modell_var.get()), "1.7B")
         cfg["anbieter"] = self.anbieter_namen.get(self.anbieter_var.get(), "gemini")
         cfg["chatgpt_hintergrund"] = bool(self.chatgpt_hintergrund_var.get())
         cfg["mac_aktiv"] = bool(self.mac_aktiv_var.get())
@@ -7141,6 +7144,18 @@ class EinstellungsFenster(ctk.CTkToplevel):
         self.qwen_zustand = ctk.CTkLabel(rahmen, text=qwen_stimme.zustand_text(), anchor="w", justify="left",
                                          wraplength=480)
         self.qwen_zustand.pack(fill="x", padx=8, pady=(4, 0))
+        modell_zeile = ctk.CTkFrame(rahmen, fg_color="transparent")
+        modell_zeile.pack(fill="x", padx=8, pady=(6, 0))
+        ctk.CTkLabel(modell_zeile, text="Modell:").pack(side="left")
+        namen = {k: v[1] for k, v in qwen_stimme.MODELLE.items()}
+        self._qwen_namen = namen
+        self.qwen_modell_var = ctk.StringVar(value=namen.get(cfg.get("qwen_modell"), namen[qwen_stimme.STANDARD_MODELL]))
+        ctk.CTkOptionMenu(modell_zeile, values=list(namen.values()), variable=self.qwen_modell_var, width=330
+                          ).pack(side="left", padx=6)
+        ctk.CTkLabel(rahmen, text="Gibt es Pausen zwischen den Saetzen, 'Schneller' waehlen - das kleinere Modell wird beim "
+                                  "ersten Mal automatisch geladen. 'Zustand' zeigt, ob die Grafikkarte schneller rechnet "
+                                  "als gesprochen wird.", text_color="gray", anchor="w", justify="left",
+                     wraplength=480).pack(fill="x", padx=8)
         zeile = ctk.CTkFrame(rahmen, fg_color="transparent")
         zeile.pack(fill="x", padx=8, pady=(6, 0))
         ctk.CTkButton(zeile, text="Einrichten", width=110, command=self._qwen_einrichten).pack(side="left")
@@ -7243,7 +7258,7 @@ class EinstellungsFenster(ctk.CTkToplevel):
         if str(cfg.get("stimme", "")).startswith("qwen:"):
             import qwen_stimme
 
-            qwen_stimme.im_hintergrund_starten()
+            qwen_stimme.im_hintergrund_starten(cfg.get("qwen_modell"))   # anderes Modell -> Neustart
         self.destroy()
 
     def destroy(self):
@@ -8497,7 +8512,7 @@ def selbsttest():
         try:
             audiogeraete.SprachStrom, sm.edge_teil = Strom, edge_ersatz
             qwen_stimme.ADRESSE = server.adresse
-            qwen_stimme.im_hintergrund_starten = lambda: gestartet.append(1)
+            qwen_stimme.im_hintergrund_starten = lambda *a: gestartet.append(a)
             globals()["ausgabe_geraet"] = lambda: None
             cfg = dict(DEFAULT_CONFIG, stimme="qwen:jarvis")
             SPRACH_STOPP.clear()

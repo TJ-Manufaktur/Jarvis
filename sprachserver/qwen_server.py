@@ -31,7 +31,8 @@ BESCHREIBUNG = ("A grounded, poised male baritone in his early 40s with a crisp,
                 "intonation, zero theatrical exaggeration.")
 MAX_ZEICHEN = 1200
 
-ZUSTAND = {"bereit": False, "phase": "startet", "geraet": "", "fehler": "", "saetze": 0, "sekunden": 0.0}
+ZUSTAND = {"bereit": False, "phase": "startet", "geraet": "", "fehler": "", "saetze": 0, "sekunden": 0.0,
+           "audio_sekunden": 0.0, "modell": ""}
 SPERRE = threading.Lock()
 MODELL = {}
 
@@ -101,7 +102,7 @@ def vorbereiten(ordner, darf_entwerfen, basis=BASIS):
             entwerfen(ordner)
         text_pfad = os.path.join(ordner, "vorlage.txt")
         text = open(text_pfad, encoding="utf-8").read().strip() if os.path.exists(text_pfad) else VORLAGE_TEXT
-        ZUSTAND["phase"] = "laedt Modell"
+        ZUSTAND.update(phase="laedt Modell", modell=basis)
         protokoll(ordner, "Lade Qwen3-TTS ...")
         modell = _laden(basis)
         ZUSTAND["phase"] = "bereitet Stimme vor"
@@ -123,6 +124,7 @@ def sprechen(text):
                                                            voice_clone_prompt=MODELL["vorlage"])
         ZUSTAND["saetze"] += 1
         ZUSTAND["sekunden"] = round(time.time() - start, 2)
+        ZUSTAND["audio_sekunden"] = round(len(wavs[0]) / rate, 2)     # Rechenzeit < Tonlaenge = keine Pausen
     return wav_bytes(wavs[0], rate)
 
 

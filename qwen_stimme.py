@@ -29,7 +29,16 @@ UV_SHA256 = "bf2aa77b0798ddc74520593c4a89f37deca603761eec08a792587a934f42ecb3"
 KEIN_FENSTER = 0x08000000
 NEUES_FENSTER = 0x00000010
 
-_PROZESS = {"p": None}
+_PROZESS = {"p": None, "modell": None}
+MODELLE = {   # Einstellung qwen_modell -> Modell (gleiche Vorlage, gleiche Schnittstelle)
+    "1.7B": ("Qwen/Qwen3-TTS-12Hz-1.7B-Base", "Beste Qualitaet (1.7B, ca. 4,5 GB)"),
+    "0.6B": ("Qwen/Qwen3-TTS-12Hz-0.6B-Base", "Schneller (0.6B, ca. 2,5 GB, etwas schlichter)"),
+}
+STANDARD_MODELL = "1.7B"
+
+
+def modell_name(wahl):
+    return MODELLE.get(wahl, MODELLE[STANDARD_MODELL])[0]
 
 
 def ist_qwen(stimme):
@@ -151,10 +160,17 @@ def laeuft_prozess():
     return p is not None and p.poll() is None
 
 
-def starten():
-    """Startet den Sprachserver unsichtbar (wenn eingerichtet und nicht schon aktiv). True = laeuft/startet."""
-    if status() is not None or laeuft_prozess():
-        return True
+def starten(wahl=None):
+    """Startet den Sprachserver unsichtbar (wenn eingerichtet und nicht schon aktiv). True = laeuft/startet.
+    Laeuft er mit einem anderen Modell, wird er neu gestartet."""
+    modell = modell_name(wahl or STANDARD_MODELL)
+    s = status()
+    if s is not None or laeuft_prozess():
+        aktuell = (s or {}).get("modell") or _PROZESS.get("modell")
+        if not aktuell or aktuell == modell or not laeuft_prozess():
+            return True                           # passt (oder fremder Server, den wir nicht anfassen)
+        stoppen()
+        time.sleep(1)
     if sys.platform != "win32" or not eingerichtet():
         return False
     o = ordner()
@@ -170,15 +186,16 @@ def starten():
     try:
         _PROZESS["p"] = subprocess.Popen(
             [str(python_pfad()), str(ziel), "--ordner", str(o), "--port", str(PORT), "--entwerfen",
-             "--eltern", str(os.getpid())],
+             "--eltern", str(os.getpid()), "--modell", modell],
             cwd=str(o), env=umgebung, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=KEIN_FENSTER)
     except OSError:
         return False
+    _PROZESS["modell"] = modell
     return True
 
 
-def im_hintergrund_starten():
-    threading.Thread(target=starten, daemon=True).start()
+def im_hintergrund_starten(wahl=None):
+    threading.Thread(target=starten, args=(wahl,), daemon=True).start()
 
 
 def stoppen():
@@ -212,12 +229,20 @@ def zustand_text():
         return "Nur unter Windows mit NVIDIA-Grafikkarte."
     if not eingerichtet():
         return "Noch nicht eingerichtet."
-    s = status()
+    return status_text(status())
+
+
+def status_text(s):
     if s is None:
         return "Eingerichtet, Sprachserver laeuft nicht (startet, sobald die Stimme gewaehlt ist)."
     if s.get("bereit"):
-        dauer = f", letzter Satz in {s.get('sekunden')} s" if s.get("saetze") else ""
-        return f"Bereit auf {s.get('geraet') or '?'}{dauer}."
+        dauer = ""
+        if s.get("saetze"):
+            dauer = f", letzter Satz: {s.get('sekunden')} s gerechnet fuer {s.get('audio_sekunden') or '?'} s Sprache"
+            if s.get("audio_sekunden") and s.get("sekunden", 0) > s["audio_sekunden"]:
+                dauer += " (langsamer als Echtzeit - dadurch Pausen; 'Schneller' probieren)"
+        modell = " mit 0.6B" if "0.6B" in str(s.get("modell")) else (" mit 1.7B" if s.get("modell") else "")
+        return f"Bereit auf {s.get('geraet') or '?'}{modell}{dauer}."
     if s.get("phase") == "fehler":
         return f"Fehler: {s.get('fehler', '')}"
     return f"Sprachserver {s.get('phase', 'startet')} ... (der erste Start dauert etwas)"

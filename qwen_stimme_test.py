@@ -78,6 +78,10 @@ def pruefen():
         finally:
             os.remove(pfad)
         assert s.texte == ["Guten Abend, Sir."]
+        s.zustand.update(saetze=1, sekunden=9.0, audio_sekunden=4.0, modell="Qwen/Qwen3-TTS-12Hz-1.7B-Base")
+        text = q.status_text(q.status())
+        assert "1.7B" in text and "langsamer als Echtzeit" in text, text
+        assert q.modell_name("0.6B").endswith("0.6B-Base") and q.modell_name("quatsch").endswith("1.7B-Base")
         s.beenden()
         # Einrichtungs-Skript: uv nur mit gepruefter Pruefsumme, PyTorch fuer NVIDIA, Grafikkarten-PyTorch festgehalten
         assert "Get-FileHash" in q.EINRICHTEN_PS1 and "cu128" in q.EINRICHTEN_PS1 and "--constraint" in q.EINRICHTEN_PS1
@@ -85,6 +89,7 @@ def pruefen():
         assert q.server_quelle().name == "qwen_server.py" and q.server_quelle().exists()
         quelle = q.server_quelle().read_text(encoding="utf-8")
         assert '("127.0.0.1", a.port)' in quelle          # Sprachserver nur auf diesem PC erreichbar
+        assert '"--modell"' in quelle and "audio_sekunden" in quelle
     finally:
         q.ADRESSE = alt
     return True
