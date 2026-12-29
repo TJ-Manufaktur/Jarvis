@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.17.0-beta.1
+- KI auf dem Mac: Ollama rechnet auf einem Mac im Heimnetz, Jarvis baut die verschlüsselte Verbindung selbst auf (Einstellungen → KI)
+- Fällt der Mac aus, übernimmt automatisch das beste installierte Ollama-Modell auf diesem PC – und danach wieder der Mac
+
 ## 1.16.3
 - Lokale KI (Ollama): deutlich schnellere Antworten, weil Modelle wie Qwen nicht mehr vor jeder Antwort lange nachdenken
 - Lokale KI (Ollama): Jarvis schickt nur noch die Werkzeuge mit, die zur Frage passen, und lädt weitere bei Bedarf nach
