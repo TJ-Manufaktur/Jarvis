@@ -76,11 +76,8 @@ jobs:
       - name: Programm bauen (PyInstaller)
         if: steps.ver.outputs.exists == 'false'
         run: |
-          # eigene Quellen fuer den Kern-Umbau (kern.py) mitliefern
-          New-Item -ItemType Directory -Force kern_quelle | Out-Null
-          Copy-Item *.py, CLAUDE.md kern_quelle
           pyinstaller --noconfirm --clean --windowed --name Jarvis --icon icon.ico `
-            --add-data "wallpaper;wallpaper" --add-data "icon.ico;." --add-data "modelle;modelle" --add-data "testdaten;testdaten" --add-data "sprachserver;sprachserver" --add-data "kern_quelle;kern_quelle" `
+            --add-data "wallpaper;wallpaper" --add-data "icon.ico;." --add-data "modelle;modelle" --add-data "testdaten;testdaten" --add-data "sprachserver;sprachserver" `
             --collect-data customtkinter --collect-all openwakeword --collect-all onnxruntime `
             --collect-all pvporcupine --collect-all edge_tts --collect-all speech_recognition `
             --hidden-import pyttsx3.drivers --hidden-import pyttsx3.drivers.sapi5 `

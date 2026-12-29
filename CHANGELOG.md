@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.21.0
+- Kern-Umbau nur noch mit eingelesenem Quellcode: Einstellungen → System → „Quellcode einlesen“ (ZIP oder Ordner, passend zur Version). Jarvis lädt seinen Quellcode nie selbst herunter – ohne Quellcode gibt es nur Skills
+- Neuer Sicherungsablauf: vor dem Umbau „Quellcode_backup“, vor dem Neustart „Quellcode_start_backup“, nach dem Neustart eine Diagnose (kompletter Selbsttest). Klappt sie, wird das Start-Backup zum neuen Backup; sonst stellt Jarvis den letzten funktionierenden Stand wieder her
+
 ## 1.20.0
 - Kern-Umbau: Mit Freigabe (Einstellungen → System → „Jarvis darf seinen eigenen Quellcode ändern“) baut Jarvis auf Wunsch seinen eigenen Programmcode um – nur auf diesem PC, nichts geht auf GitHub
 - Jede Änderung muss den kompletten Selbsttest bestehen, dann startet Jarvis mit dem neuen Kern neu; startet er zweimal nicht sauber, schaltet Jarvis ihn selbst ab

@@ -1,22 +1,24 @@
-"""Kern-Umbau: Jarvis aendert seinen eigenen Quellcode - nur auf diesem PC, nie auf GitHub.
+"""Kern-Umbau: Jarvis aendert seinen eigenen Quellcode - nur auf diesem Rechner, nie auf GitHub.
 
-Ablauf (Werkzeug `kern_umbauen`, nur wenn in den Einstellungen freigegeben, `kern_umbau`):
-  1. Die eingestellte KI (bzw. das Coding-Modell) sieht den Bauplan (CLAUDE.md), die Dateiliste und waehlt Dateien und
-     Stellen aus. Danach bekommt sie diese Stellen und liefert Aenderungen als exakte Ersetzungen (alt -> neu).
-  2. Die Aenderungen landen in einem Entwurf (Kopie), werden auf Syntax geprueft und im eigenen Prozess mit dem
-     kompletten Selbsttest geprueft (`Jarvis.exe --kern-test <entwurf>`). Fehler -> bis zu 2 Reparaturrunden.
-  3. Bestanden -> der Entwurf wird der aktive Kern (vorheriger Stand bleibt als Sicherung), Jarvis startet neu.
-  4. Startet der neue Kern zweimal nicht sauber, schaltet Jarvis ihn von selbst ab (zurueck zum Original).
+Ohne Quellcode keine Umbauten (dann nur Skills): Jarvis laedt seinen Quellcode NIE selbst herunter. Der Nutzer liest
+ihn einmal ein (Einstellungen -> "Quellcode einlesen", ZIP oder Ordner), passend zur installierten Version.
 
-Der Kern gilt nur fuer die Jarvis-Version, fuer die er gebaut wurde. Nach einem offiziellen Update laeuft wieder das
-Original (die Aenderungen bleiben im Ordner, aber werden nicht mehr geladen).
+Ordner (Windows %LOCALAPPDATA%\\Jarvis\\kern, Mac ~/Library/Application Support/Jarvis/kern):
+  Quellcode/               Arbeitsstand; mit AKTIV laeuft Jarvis von hier (alle .py haben Vorrang vor den eingebauten)
+  Quellcode_backup/        letzter funktionierender Stand
+  Quellcode_start_backup/  der neue Stand, solange seine Diagnose nach dem Neustart noch aussteht
 
-Laden: `umleiten()` haengt einen Finder vor die eingebauten Module, damit geaenderte .py-Dateien aus dem Kern-Ordner
-Vorrang haben. Ist assistent.py selbst geaendert, wird die geaenderte Fassung als Hauptprogramm gestartet.
+Ablauf eines Umbaus (Plan des Inhabers):
+  1. Gibt es noch kein Quellcode_backup, wird es aus Quellcode angelegt.
+  2. Jarvis baut sich um: KI plant, liefert exakte Ersetzungen, Entwurf -> Syntax -> kompletter Selbsttest.
+  3. Vor dem Neustart: Entwurf wird zu Quellcode, Kopie davon = Quellcode_start_backup, Marke DIAGNOSE.
+  4. Neustart mit dem neuen Kern, danach Diagnose (Start stabil + kompletter Selbsttest).
+  5. Diagnose gut: Quellcode_backup loeschen, Quellcode_start_backup -> Quellcode_backup. Naechster Umbau startet direkt.
+     Diagnose schlecht (oder zwei missglueckte Starts): Quellcode aus Quellcode_backup wiederherstellen, Neustart.
 
-Geschuetzt (nie automatisch aenderbar): dieser Umbau, Updater, Waechter, Installer, Sicherung - damit Jarvis sich nicht
-den Rueckweg verbaut.
+Geschuetzt (nie automatisch aenderbar): dieser Umbau, Updater, Waechter, Sicherung - damit der Rueckweg bleibt.
 """
+import hashlib
 import importlib.abc
 import importlib.machinery
 import json
@@ -26,34 +28,129 @@ import shutil
 import subprocess
 import sys
 import time
+import zipfile
 from pathlib import Path
 
-GESCHUETZT = {"kern.py", "updater.py", "waechter.py", "sichern.py", "kern_test.py"}
+GESCHUETZT = {"kern.py", "updater.py", "mac_update.py", "waechter.py", "sichern.py", "kern_test.py"}
 MAX_STARTFEHLER = 2
 MAX_DATEI_ZEICHEN = 60000      # ganze Datei an die KI; groessere nur in Ausschnitten
 AUSSCHNITT_ZEILEN = 60
+QUELLE, BACKUP, START_BACKUP = "Quellcode", "Quellcode_backup", "Quellcode_start_backup"
 
 
-def basis(version):
-    o = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "Jarvis" / "kern" / str(version)
+def basis():
+    if os.environ.get("JARVIS_KERN_BASIS"):           # nur fuer Tests
+        o = Path(os.environ["JARVIS_KERN_BASIS"])
+    elif sys.platform == "darwin":
+        o = Path.home() / "Library" / "Application Support" / "Jarvis" / "kern"
+    else:
+        o = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "Jarvis" / "kern"
     o.mkdir(parents=True, exist_ok=True)
     return o
 
 
-def aktiv_ordner(version):
-    return basis(version) / "aktiv"
+def quelle():
+    return basis() / QUELLE
 
 
-def ist_aktiv(version):
-    return (aktiv_ordner(version) / "AKTIV").exists()
+def backup():
+    return basis() / BACKUP
 
 
-def quelle_ordner():
-    """Originalquellen dieser Version (beim Bauen in die .exe gelegt) bzw. der Projektordner."""
-    b = getattr(sys, "_MEIPASS", None)
-    if b and (Path(b) / "kern_quelle").is_dir():
-        return Path(b) / "kern_quelle"
-    return Path(os.path.dirname(os.path.abspath(__file__)))
+def start_backup():
+    return basis() / START_BACKUP
+
+
+def _marke(name):
+    return basis() / name
+
+
+def ist_aktiv():
+    return _marke("AKTIV").exists() and (quelle() / "assistent.py").exists()
+
+
+def diagnose_offen():
+    return _marke("DIAGNOSE").exists()
+
+
+def protokoll(text):
+    with open(basis() / "verlauf.txt", "a", encoding="utf-8") as f:
+        f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {text}\n")
+
+
+# ---------------------------------------------------------------- Quellcode einlesen
+
+STAND_DATEI = "mac_build.txt"     # Mac: "<Bau> <Commit>" - gleiche APP_VERSION in vielen Baus, darum zusaetzlich der Commit
+
+
+def stand(version, stand_text=""):
+    """Kennung des installierten Programms: APP_VERSION, auf dem Mac zusaetzlich '+<Commit>' aus mac_build.txt."""
+    teile = (stand_text or "").split()
+    return f"{version}+{teile[1][:12]}" if len(teile) >= 2 else version
+
+
+def version_aus(ordner):
+    p = Path(ordner) / "assistent.py"
+    if not p.exists():
+        return None
+    m = re.search(r'^APP_VERSION\s*=\s*"([^"]+)"', p.read_text(encoding="utf-8", errors="replace"), re.M)
+    if not m:
+        return None
+    b = Path(ordner) / STAND_DATEI
+    return stand(m.group(1), b.read_text(encoding="utf-8", errors="replace") if b.exists() else "")
+
+
+def quellcode_vorhanden(version):
+    """Gibt es eingelesenen Quellcode, der zur laufenden Version passt?"""
+    return version_aus(quelle()) == version
+
+
+def einlesen(pfad, version):
+    """Quellcode aus einer ZIP-Datei oder einem Ordner uebernehmen (nur .py und CLAUDE.md des Hauptordners). Muss zur
+    Version passen. Vorhandene Arbeitsstaende und Backups werden ersetzt; ein laufender Umbau wird abgeschaltet."""
+    pfad = Path(pfad)
+    tmp = basis() / "einlesen_tmp"
+    if tmp.exists():
+        shutil.rmtree(tmp)
+    tmp.mkdir()
+    try:
+        if pfad.is_file() and zipfile.is_zipfile(pfad):
+            with zipfile.ZipFile(pfad) as z:
+                namen = [i for i in z.infolist() if not i.is_dir()]
+                haupt = [i for i in namen if Path(i.filename).name == "assistent.py"]
+                if not haupt:
+                    raise ValueError("Darin ist kein Jarvis-Quellcode (assistent.py fehlt).")
+                wurzel = str(Path(haupt[0].filename).parent)
+                for info in namen:
+                    p = Path(info.filename)
+                    if ".." in p.parts or str(p.parent) != wurzel:
+                        continue                      # nur der Hauptordner des Projekts
+                    if p.suffix == ".py" or p.name in ("CLAUDE.md", STAND_DATEI):
+                        (tmp / p.name).write_bytes(z.read(info))
+        elif pfad.is_dir():
+            for p in pfad.iterdir():
+                if p.is_file() and (p.suffix == ".py" or p.name in ("CLAUDE.md", STAND_DATEI)):
+                    shutil.copy2(p, tmp / p.name)
+        else:
+            raise ValueError("Bitte eine ZIP-Datei oder einen Ordner mit dem Jarvis-Quellcode waehlen.")
+        gefunden = version_aus(tmp)
+        if not gefunden:
+            raise ValueError("Darin ist kein Jarvis-Quellcode (assistent.py fehlt).")
+        if gefunden != version:
+            raise ValueError(f"Der Quellcode ist Stand {gefunden}, installiert ist {version}. Bitte den passenden "
+                             "Quellcode einlesen.")
+        for name in ("AKTIV", "DIAGNOSE"):
+            _marke(name).unlink(missing_ok=True)
+        for alt in (quelle(), backup(), start_backup()):
+            if alt.exists():
+                shutil.rmtree(alt)
+        tmp.rename(quelle())
+        original_merken()
+        protokoll(f"Quellcode eingelesen: Version {version} aus {pfad.name}")
+        return len(list(quelle().glob("*.py")))
+    finally:
+        if tmp.exists():
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 # ---------------------------------------------------------------- Laden
@@ -70,19 +167,26 @@ class _KernFinder(importlib.abc.MetaPathFinder):
 
 
 def umleiten(version, hauptmodul_globals=None):
-    """Beim Start: geaenderten Kern laden, falls aktiv. Gibt den genutzten Ordner zurueck oder None.
-    JARVIS_KERN_PFAD (Test eines Entwurfs) hat Vorrang; JARVIS_KERN_AUS schaltet alles ab."""
+    """Beim Start: umgebauten Kern laden, falls aktiv und passend. Gibt den Ordner zurueck oder None.
+    JARVIS_KERN_PFAD (Selbsttest eines Entwurfs) hat Vorrang; JARVIS_KERN_AUS schaltet alles ab."""
     if os.environ.get("JARVIS_KERN_AUS"):
         return None
     ordner = os.environ.get("JARVIS_KERN_PFAD")
     if not ordner:
-        if not ist_aktiv(version):
+        if not ist_aktiv():
             return None
-        if startfehler_zu_viele(version):
-            abschalten(version, "Der geaenderte Kern ist zweimal nicht sauber gestartet - zurueck zum Original.")
+        if version_aus(quelle()) != version:          # nach einem offiziellen Update: Original laufen lassen
+            _marke("AKTIV").unlink(missing_ok=True)
+            protokoll(f"Neue Jarvis-Version {version} installiert - eigener Kern abgeschaltet.")
+            hinweis_setzen(f"Jarvis {version} ist installiert. Dein umgebauter Kern gehoert zur alten Version und ist "
+                           "abgeschaltet. Fuer neue Umbauten bitte den passenden Quellcode einlesen.")
             return None
-        start_merken(version)
-        ordner = str(aktiv_ordner(version))
+        if startfehler_zu_viele():
+            wiederherstellen("Der umgebaute Kern ist zweimal nicht sauber gestartet.")
+            if not ist_aktiv():
+                return None
+        start_merken()
+        ordner = str(quelle())
     if not Path(ordner).is_dir():
         return None
     if not any(isinstance(f, _KernFinder) and f.ordner == str(ordner) for f in sys.meta_path):
@@ -91,9 +195,9 @@ def umleiten(version, hauptmodul_globals=None):
     haupt = Path(ordner) / "assistent.py"
     if hauptmodul_globals is not None and haupt.exists() and not os.environ.get("JARVIS_KERN_GELADEN"):
         os.environ["JARVIS_KERN_GELADEN"] = "1"
-        haupt_alt = (hauptmodul_globals or {}).get("__file__")
+        haupt_alt = hauptmodul_globals.get("__file__")
         if haupt_alt and not getattr(sys, "frozen", False):
-            os.environ.setdefault("JARVIS_ORIGINAL", os.path.dirname(os.path.abspath(haupt_alt)))  # Bilder, Wallpaper ...
+            os.environ.setdefault("JARVIS_ORIGINAL", os.path.dirname(os.path.abspath(haupt_alt)))  # Bilder, Wallpaper
         import runpy
 
         runpy.run_path(str(haupt), run_name="__main__")
@@ -101,14 +205,14 @@ def umleiten(version, hauptmodul_globals=None):
     return ordner
 
 
-# ---------------------------------------------------------------- Absturzschutz
+# ---------------------------------------------------------------- Absturzschutz, Diagnose, Backups
 
-def _zustand_pfad(version):
-    return basis(version) / "starts.json"
+def _starts_pfad():
+    return basis() / "starts.json"
 
 
-def start_merken(version):
-    p = _zustand_pfad(version)
+def start_merken():
+    p = _starts_pfad()
     try:
         z = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
     except (OSError, ValueError):
@@ -117,34 +221,25 @@ def start_merken(version):
     p.write_text(json.dumps(z), encoding="utf-8")
 
 
-def start_ok(version):
+def start_ok():
     """Von Jarvis aufgerufen, wenn er nach dem Start ein Weilchen stabil laeuft."""
-    p = _zustand_pfad(version)
-    if p.exists():
-        p.write_text(json.dumps({"offen": 0}), encoding="utf-8")
+    _starts_pfad().write_text(json.dumps({"offen": 0}), encoding="utf-8")
 
 
-def startfehler_zu_viele(version):
-    p = _zustand_pfad(version)
+def startfehler_zu_viele():
     try:
-        return int(json.loads(p.read_text(encoding="utf-8")).get("offen", 0)) >= MAX_STARTFEHLER
+        return int(json.loads(_starts_pfad().read_text(encoding="utf-8")).get("offen", 0)) >= MAX_STARTFEHLER
     except (OSError, ValueError):
         return False
 
 
-def abschalten(version, grund=""):
-    a = aktiv_ordner(version) / "AKTIV"
-    if a.exists():
-        a.unlink()
-    start_ok(version)
-    if grund:
-        protokoll(version, "ABGESCHALTET: " + grund)
-        (basis(version) / "HINWEIS.txt").write_text(grund, encoding="utf-8")
+def hinweis_setzen(text):
+    (basis() / "HINWEIS.txt").write_text(text, encoding="utf-8")
 
 
-def hinweis_abholen(version):
-    """Meldung fuer den Nutzer (z. B. 'automatisch abgeschaltet'), nur einmal."""
-    p = basis(version) / "HINWEIS.txt"
+def hinweis_abholen():
+    """Meldung fuer den Nutzer (z. B. 'wiederhergestellt'), nur einmal."""
+    p = basis() / "HINWEIS.txt"
     if p.exists():
         text = p.read_text(encoding="utf-8")
         p.unlink()
@@ -152,29 +247,112 @@ def hinweis_abholen(version):
     return ""
 
 
-def protokoll(version, text):
-    with open(basis(version) / "verlauf.txt", "a", encoding="utf-8") as f:
-        f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {text}\n")
+def _kopieren(von, nach):
+    if nach.exists():
+        shutil.rmtree(nach)
+    shutil.copytree(von, nach, ignore=shutil.ignore_patterns("__pycache__", "selbsttest*.txt"))
+
+
+def backup_sicherstellen():
+    """Schritt 1: Gibt es noch kein Quellcode_backup, wird es aus dem Quellcode angelegt."""
+    if not backup().exists():
+        _kopieren(quelle(), backup())
+        protokoll("Quellcode_backup angelegt")
+
+
+def wiederherstellen(grund):
+    """Umbau fehlgeschlagen: Quellcode = Quellcode_backup (letzter funktionierender Stand)."""
+    if backup().exists():
+        _kopieren(backup(), quelle())
+    if start_backup().exists():
+        shutil.rmtree(start_backup())
+    _marke("DIAGNOSE").unlink(missing_ok=True)
+    start_ok()
+    if not (quelle() / "assistent.py").exists():
+        _marke("AKTIV").unlink(missing_ok=True)
+    protokoll("WIEDERHERGESTELLT: " + grund)
+    hinweis_setzen(f"{grund} Ich habe den letzten funktionierenden Stand (Quellcode_backup) wiederhergestellt.")
+
+
+def aktivieren(entwurf, zusammenfassung=""):
+    """Schritt 3: Entwurf wird Quellcode, Kopie = Quellcode_start_backup, danach Neustart (macht der Aufrufer)."""
+    for p in Path(entwurf).glob("*.py"):
+        shutil.copy2(p, quelle() / p.name)
+    _kopieren(quelle(), start_backup())
+    _marke("AKTIV").write_text(zusammenfassung or "aktiv", encoding="utf-8")
+    _marke("DIAGNOSE").write_text(zusammenfassung or "", encoding="utf-8")
+    start_ok()
+    protokoll("UMGEBAUT, Diagnose nach Neustart ausstehend: " + (zusammenfassung or "")[:500])
+
+
+def diagnose_abschliessen(ok, bericht=""):
+    """Schritt 5 nach dem Neustart. ok -> Backups weiterschieben; sonst wiederherstellen. Gibt (ok, Meldung) zurueck."""
+    zusammenfassung = _marke("DIAGNOSE").read_text(encoding="utf-8") if diagnose_offen() else ""
+    if ok:
+        if backup().exists():
+            shutil.rmtree(backup())
+        if start_backup().exists():
+            start_backup().rename(backup())
+        _marke("DIAGNOSE").unlink(missing_ok=True)
+        protokoll("DIAGNOSE BESTANDEN - Quellcode_start_backup ist jetzt Quellcode_backup")
+        return True, f"Diagnose nach dem Umbau bestanden, alles laeuft. {zusammenfassung}".strip()
+    wiederherstellen("Die Diagnose nach dem Umbau ist fehlgeschlagen.")
+    protokoll("Diagnose-Bericht: " + bericht[-1500:])
+    hinweis_abholen()                    # die Meldung geht direkt an den Nutzer
+    return False, ("Die Diagnose nach dem Umbau ist fehlgeschlagen - ich habe den letzten funktionierenden Stand "
+                   "wiederhergestellt und starte neu.")
+
+
+def original(version):
+    """Eigene Umbauten abschalten: das eingebaute Original laeuft wieder (Ordner bleiben)."""
+    for name in ("AKTIV", "DIAGNOSE"):
+        _marke(name).unlink(missing_ok=True)
+    start_ok()
+    protokoll(f"Original {version} laeuft wieder (eigene Umbauten abgeschaltet)")
+
+
+def original_merken():
+    hashes = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in quelle().glob("*.py")}
+    (basis() / "Quellcode_original.json").write_text(json.dumps(hashes), encoding="utf-8")
+
+
+def geaenderte_dateien():
+    """Dateien, die sich im aktiven Quellcode vom eingelesenen Original unterscheiden (fuer die Anzeige)."""
+    if not ist_aktiv():
+        return []
+    try:
+        hashes = json.loads((basis() / "Quellcode_original.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ["(unbekannt)"]
+    return [p.name for p in sorted(quelle().glob("*.py"))
+            if hashes.get(p.name) != hashlib.sha256(p.read_bytes()).hexdigest()]
+
+
+def zustand_text(version):
+    if not quellcode_vorhanden(version):
+        return (f"Kein passender Quellcode eingelesen - nur Skills moeglich. (Installiert: {version}; Jarvis laedt "
+                "seinen Quellcode nie selbst herunter.)")
+    teile = [f"Quellcode {version} eingelesen."]
+    if ist_aktiv():
+        geaendert = geaenderte_dateien()
+        teile.append("Jarvis laeuft vom umgebauten Kern" + (f" (geaendert: {', '.join(geaendert)})." if geaendert else "."))
+    else:
+        teile.append("Es laeuft das Original.")
+    if diagnose_offen():
+        teile.append("Diagnose des letzten Umbaus steht noch aus.")
+    teile.append("Backup vorhanden." if backup().exists() else "Noch kein Backup (wird beim ersten Umbau angelegt).")
+    return " ".join(teile)
 
 
 # ---------------------------------------------------------------- Quellen und Aenderungen
 
-def aktuelle_dateien(version):
-    """{name: text} - geaenderte Fassung, wo vorhanden, sonst Original."""
-    dateien = {}
-    for p in sorted(quelle_ordner().glob("*.py")):
-        dateien[p.name] = p.read_text(encoding="utf-8")
-    if ist_aktiv(version):
-        for p in aktiv_ordner(version).glob("*.py"):
-            dateien[p.name] = p.read_text(encoding="utf-8")
-    return dateien
+def aktuelle_dateien():
+    return {p.name: p.read_text(encoding="utf-8") for p in sorted(quelle().glob("*.py"))}
 
 
 def bauplan():
-    for p in (quelle_ordner() / "CLAUDE.md", quelle_ordner().parent / "CLAUDE.md"):
-        if p.exists():
-            return p.read_text(encoding="utf-8")
-    return ""
+    p = quelle() / "CLAUDE.md"
+    return p.read_text(encoding="utf-8") if p.exists() else ""
 
 
 def ausschnitte(text, begriffe, zeilen=AUSSCHNITT_ZEILEN):
@@ -195,10 +373,7 @@ def ausschnitte(text, begriffe, zeilen=AUSSCHNITT_ZEILEN):
             bereiche[-1][1] = max(bereiche[-1][1], bis)
         else:
             bereiche.append([von, bis])
-    teile = []
-    for von, bis in bereiche[:12]:
-        teile.append("\n".join(f"{n + 1:5d}| {alle[n]}" for n in range(von, bis)))
-    return "\n...\n".join(teile)
+    return "\n...\n".join("\n".join(f"{n + 1:5d}| {alle[n]}" for n in range(von, bis)) for von, bis in bereiche[:12])
 
 
 class AenderungsFehler(Exception):
@@ -206,14 +381,15 @@ class AenderungsFehler(Exception):
 
 
 def anwenden(dateien, aenderungen):
-    """aenderungen: [{"datei", "alt", "neu"}] oder [{"datei", "neu_datei": text}] -> neue {name: text}.
+    """aenderungen: [{"datei", "alt", "neu"}] oder [{"datei", "neu_datei": text}] -> (neue {name: text}, geaendert).
     'alt' muss genau einmal vorkommen. Geschuetzte Dateien werden abgelehnt."""
     neu = dict(dateien)
     geaendert = set()
     for a in aenderungen:
-        name = Path(str(a.get("datei", ""))).name
-        if not name.endswith(".py"):
-            raise AenderungsFehler(f"Nur .py-Dateien: {name!r}")
+        roh = str(a.get("datei", ""))
+        name = Path(roh).name
+        if not name.endswith(".py") or roh != name:
+            raise AenderungsFehler(f"Nur .py-Dateien im Hauptordner: {roh!r}")
         if name in GESCHUETZT:
             raise AenderungsFehler(f"{name} ist geschuetzt und darf nicht automatisch geaendert werden.")
         if "neu_datei" in a:
@@ -226,8 +402,7 @@ def anwenden(dateien, aenderungen):
             alt = str(a.get("alt", ""))
             anzahl = neu[name].count(alt) if alt else 0
             if anzahl != 1:
-                raise AenderungsFehler(f"In {name} kommt die alte Stelle {anzahl}-mal vor (muss genau einmal): "
-                                       f"{alt[:120]!r}")
+                raise AenderungsFehler(f"In {name} kommt die alte Stelle {anzahl}-mal vor (muss genau einmal): {alt[:120]!r}")
             neu[name] = neu[name].replace(alt, str(a.get("neu", "")), 1)
         geaendert.add(name)
     return neu, geaendert
@@ -237,20 +412,14 @@ def json_aus(text):
     """Erstes JSON-Objekt aus einer KI-Antwort (auch in ```json-Bloecken)."""
     text = text or ""
     m = re.search(r"```(?:json)?\s*(\{.*\})\s*```", text, re.S)
-    roh = m.group(1) if m else text[text.find("{"): text.rfind("}") + 1]
-    return json.loads(roh)
+    return json.loads(m.group(1) if m else text[text.find("{"): text.rfind("}") + 1])
 
 
-# ---------------------------------------------------------------- Entwurf, Pruefung, Aktivieren
-
-def entwurf_schreiben(version, dateien, geaendert):
-    """Entwurf = bisheriger aktiver Kern + neu geaenderte Dateien."""
-    ziel = basis(version) / "entwurf"
-    if ziel.exists():
-        shutil.rmtree(ziel)
-    ziel.mkdir(parents=True)
-    vorher = {p.name for p in aktiv_ordner(version).glob("*.py")} if ist_aktiv(version) else set()
-    for name in vorher | set(geaendert):
+def entwurf_schreiben(dateien, geaendert):
+    """Entwurf = kompletter Quellcode mit den neuen Aenderungen."""
+    ziel = basis() / "entwurf"
+    _kopieren(quelle(), ziel)
+    for name in geaendert:
         (ziel / name).write_text(dateien[name], encoding="utf-8")
     return ziel
 
@@ -266,8 +435,8 @@ def syntax_pruefen(ordner):
 
 
 def selbsttest_ausfuehren(ordner, zeitlimit=900):
-    """Kompletter Selbsttest mit dem Entwurf in einem eigenen Prozess. -> (ok, ausgabe)"""
-    ergebnis_datei = Path(ordner) / "selbsttest.txt"
+    """Kompletter Selbsttest mit diesem Quellcode in einem eigenen Prozess. -> (ok, ausgabe)"""
+    ergebnis_datei = basis() / f"selbsttest_{time.time_ns()}.txt"
     if getattr(sys, "frozen", False):
         befehl = [sys.executable, "--kern-test", str(ordner), str(ergebnis_datei)]
     else:
@@ -281,59 +450,42 @@ def selbsttest_ausfuehren(ordner, zeitlimit=900):
         ausgabe = ergebnis_datei.read_text(encoding="utf-8") if ergebnis_datei.exists() else (r.stdout + r.stderr)
     except subprocess.TimeoutExpired:
         return False, "Selbsttest hat zu lange gedauert."
+    finally:
+        ergebnis_datei.unlink(missing_ok=True)
     ok = "\nBESTANDEN" in "\n" + ausgabe and "NICHT BESTANDEN" not in ausgabe
     return ok, ausgabe[-6000:]
-
-
-def aktivieren(version, entwurf, zusammenfassung=""):
-    a = aktiv_ordner(version)
-    sicherung = basis(version) / f"vorher_{time.strftime('%Y%m%d_%H%M%S')}"
-    if a.exists():
-        shutil.move(str(a), str(sicherung))
-    shutil.copytree(entwurf, a)
-    (a / "selbsttest.txt").unlink(missing_ok=True)
-    (a / "AKTIV").write_text(zusammenfassung or "aktiv", encoding="utf-8")
-    start_ok(version)
-    protokoll(version, "AKTIVIERT: " + (zusammenfassung or "")[:500])
-
-
-def zuruecksetzen(version):
-    """Alle eigenen Aenderungen dieser Version abschalten (Original laeuft wieder). Dateien bleiben als Sicherung."""
-    a = aktiv_ordner(version)
-    if a.exists():
-        shutil.move(str(a), str(basis(version) / f"zurueckgesetzt_{time.strftime('%Y%m%d_%H%M%S')}"))
-    start_ok(version)
-    protokoll(version, "ZURUECKGESETZT (Original)")
-
-
-def geaenderte_dateien(version):
-    return sorted(p.name for p in aktiv_ordner(version).glob("*.py")) if ist_aktiv(version) else []
 
 
 # ---------------------------------------------------------------- KI-Ablauf
 
 REGELN = (
-    "Du baust Jarvis um - einen persoenlichen KI-Assistenten (Python, Windows). Regeln:\n"
+    "Du baust Jarvis um - einen persoenlichen KI-Assistenten (Python). Der Inhaber hat das ausdruecklich erlaubt. Regeln:\n"
     "- Aendere nur, was fuer den Auftrag noetig ist. Bestehende Funktionen muessen weiter gehen.\n"
-    "- Sicherheitsabfragen (self.ui.bestaetigen / self.bestaetigen), Notbremse, Schutz geheimer Dateien, "
-    "Nur-Lese-Regeln und Datenschutz bleiben erhalten - nie entfernen oder umgehen.\n"
+    "- Sicherheitsabfragen (bestaetigen), Notbremse, Schutz geheimer Dateien, Nur-Lese-Regeln und Datenschutz bleiben "
+    "erhalten - nie entfernen oder umgehen.\n"
     f"- Diese Dateien sind tabu: {', '.join(sorted(GESCHUETZT))}.\n"
     "- Code-Stil wie im Projekt: Deutsch, Bezeichner ohne Umlaute. Neue Pakete nur, wenn sie schon importiert werden.\n"
+    "- APP_VERSION nicht aendern.\n"
     "- Ist der Auftrag mit einer Aenderung am Code nicht sinnvoll machbar, sag das im Feld 'abbruch'.\n")
 
 
-def _dateiliste(dateien):
-    return "\n".join(f"- {n} ({len(t.splitlines())} Zeilen)" for n, t in sorted(dateien.items()))
-
-
 def umbauen(ki, version, auftrag, melden=lambda t: None, pruefen=selbsttest_ausfuehren, runden=3):
-    """ki(nachrichten) -> Text. Gibt (ok, text) zurueck. Aktiviert bei Erfolg (Neustart macht der Aufrufer)."""
-    dateien = aktuelle_dateien(version)
+    """ki(nachrichten) -> Text. Gibt (ok, text) zurueck. Aktiviert bei Erfolg; Neustart macht der Aufrufer."""
+    if not quellcode_vorhanden(version):
+        return False, (f"Ohne eingelesenen Quellcode (passend zu Version {version}) kann ich mich nicht im Kern umbauen - "
+                       "nur Skills. Einstellungen, System: 'Quellcode einlesen'.")
+    if diagnose_offen():
+        return False, "Die Diagnose des letzten Umbaus laeuft noch. Bitte kurz warten."
+    backup_sicherstellen()                                                    # Schritt 1
+    if not (basis() / "Quellcode_original.json").exists():
+        original_merken()
+    dateien = aktuelle_dateien()
     melden("Kern-Umbau: plane die Aenderung ...")
-    plan_frage = (REGELN + "\n## Bauplan (CLAUDE.md)\n" + bauplan()[:12000] + "\n\n## Dateien\n" + _dateiliste(dateien)
-                  + f"\n\n## Auftrag\n{auftrag}\n\nWelche Dateien und Stellen brauchst du? Antworte nur mit JSON: "
-                  '{"dateien": ["name.py"], "suchbegriffe": ["def funktionsname", "STICHWORT"], "abbruch": ""}')
-    plan = json_aus(ki([{"role": "user", "content": plan_frage}]))
+    liste = "\n".join(f"- {n} ({len(t.splitlines())} Zeilen)" for n, t in sorted(dateien.items()))
+    plan = json_aus(ki([{"role": "user", "content": (
+        REGELN + "\n## Bauplan (CLAUDE.md)\n" + bauplan()[:12000] + "\n\n## Dateien\n" + liste
+        + f"\n\n## Auftrag\n{auftrag}\n\nWelche Dateien und Stellen brauchst du? Antworte nur mit JSON: "
+        '{"dateien": ["name.py"], "suchbegriffe": ["def funktionsname", "STICHWORT"], "abbruch": ""}')}]))
     if plan.get("abbruch"):
         return False, f"Nicht umgebaut: {plan['abbruch']}"
     gewaehlt = [Path(d).name for d in plan.get("dateien", []) if Path(d).name in dateien][:6]
@@ -355,7 +507,7 @@ def umbauen(ki, version, auftrag, melden=lambda t: None, pruefen=selbsttest_ausf
           '{"zusammenfassung": "kurz auf Deutsch, was sich aendert", "aenderungen": [{"datei": "x.py", "alt": "...", '
           '"neu": "..."}], "abbruch": ""}')}]
     letzter_fehler = ""
-    for runde in range(1, runden + 1):
+    for runde in range(1, runden + 1):                                        # Schritt 2
         melden(f"Kern-Umbau: schreibe Aenderungen (Runde {runde}) ...")
         antwort_text = ki(nachrichten)
         nachrichten.append({"role": "assistant", "content": antwort_text})
@@ -366,7 +518,9 @@ def umbauen(ki, version, auftrag, melden=lambda t: None, pruefen=selbsttest_ausf
             neu, geaendert = anwenden(dateien, antwort.get("aenderungen") or [])
             if not geaendert:
                 raise AenderungsFehler("Keine Aenderungen geliefert.")
-            entwurf = entwurf_schreiben(version, neu, geaendert)
+            entwurf = entwurf_schreiben(neu, geaendert)
+            if version_aus(entwurf) != version:
+                raise AenderungsFehler("APP_VERSION darf nicht geaendert werden.")
             fehler = syntax_pruefen(entwurf)
             if fehler:
                 raise AenderungsFehler("Syntaxfehler:\n" + "\n".join(fehler)[:3000])
@@ -376,11 +530,12 @@ def umbauen(ki, version, auftrag, melden=lambda t: None, pruefen=selbsttest_ausf
                 raise AenderungsFehler("Selbsttest nicht bestanden:\n" + ausgabe[-3000:])
         except (ValueError, AenderungsFehler) as e:
             letzter_fehler = str(e)
-            protokoll(version, f"Runde {runde} fehlgeschlagen: {letzter_fehler[:400]}")
+            protokoll(f"Runde {runde} fehlgeschlagen: {letzter_fehler[:400]}")
             nachrichten.append({"role": "user", "content": f"Das ging nicht:\n{letzter_fehler}\n\nKorrigiere es. Die "
                                 "Aenderungen beziehen sich wieder auf den ORIGINAL-Quelltext von oben. Nur JSON wie vorher."})
             continue
         zusammenfassung = str(antwort.get("zusammenfassung") or auftrag)[:800]
-        aktivieren(version, entwurf, zusammenfassung)
+        aktivieren(entwurf, zusammenfassung)                                  # Schritt 3
+        shutil.rmtree(entwurf, ignore_errors=True)
         return True, f"{zusammenfassung} (geaendert: {', '.join(sorted(geaendert))})"
     return False, f"Umbau nach {runden} Versuchen aufgegeben. Letzter Fehler: {letzter_fehler[:600]}"

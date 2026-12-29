@@ -9,11 +9,8 @@ venv\Scripts\python.exe -m pip install -r requirements.txt -r optional.txt pyins
 venv\Scripts\python.exe -c "import openwakeword.utils as u; u.download_models(['hey_jarvis'])"
 venv\Scripts\python.exe -c "import stimmprofile as s; s.modell_sicherstellen([], 'modelle')"
 venv\Scripts\python.exe -c "import wortsuche as w; w.modell_sicherstellen([], 'modelle')"
-if not exist kern_quelle mkdir kern_quelle
-copy /Y *.py kern_quelle >nul
-copy /Y CLAUDE.md kern_quelle >nul
 venv\Scripts\python.exe -m PyInstaller --noconfirm --clean --windowed --name Jarvis --icon icon.ico ^
-  --add-data "wallpaper;wallpaper" --add-data "icon.ico;." --add-data "modelle;modelle" --add-data "testdaten;testdaten" --add-data "sprachserver;sprachserver" --add-data "kern_quelle;kern_quelle" ^
+  --add-data "wallpaper;wallpaper" --add-data "icon.ico;." --add-data "modelle;modelle" --add-data "testdaten;testdaten" --add-data "sprachserver;sprachserver" ^
   --collect-data customtkinter --collect-all openwakeword --collect-all onnxruntime ^
   --collect-all pvporcupine --collect-all edge_tts --collect-all speech_recognition ^
   --hidden-import pyttsx3.drivers --hidden-import pyttsx3.drivers.sapi5 ^
