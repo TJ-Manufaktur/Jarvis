@@ -1,5 +1,10 @@
 # Änderungen
 
+## 1.17.2
+- Bildschirm ansehen bei Vollbild: Spiele und Vollbild-Programme sind nicht mehr nur schwarz – Jarvis nimmt den betroffenen Monitor dann über DirectX auf
+- Geschützte Inhalte (z. B. Streaming-Videos mit Kopierschutz) schwärzt Windows absichtlich – Jarvis sagt jetzt, woran es liegt
+- Maus kalibrieren (Einstellungen → PC bedienen oder „Kalibriere die Maus“): Jarvis misst mit einem Testbild, wie genau die KI Klickstellen angibt, und gleicht das aus – weniger Fehlklicks
+
 ## 1.17.1
 - KI auf dem Mac / Ollama: Jarvis nutzt jetzt Ollamas eigene Schnittstelle. Dadurch bekommt das Modell genug Platz für Anweisung und Werkzeuge (vorher konnte z. B. „Programm starten“ abgeschnitten werden), denkt nicht mehr lange nach und bleibt eine Stunde geladen
 - Schnellere Antworten, weil Jarvis' Anweisung zwischengespeichert werden kann
