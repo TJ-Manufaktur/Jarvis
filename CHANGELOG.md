@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.19.0
+- Coding-Modell (Einstellungen → KI): Programmier-Fragen beantwortet ein eigenes Modell – z. B. Claude über dein Abo (Claude Code) oder Gemini über die Antigravity CLI – alles andere das normale Modell. Kurze Nachfragen bleiben dabei, auch Skills baut Jarvis damit
+- Bei Limit automatisch wechseln: Ist z. B. das kostenlose Gemini-Kontingent aufgebraucht, antwortet Jarvis automatisch über Claude-Abo, ChatGPT-Abo oder Ollama – bis das Limit wieder frei ist. Mit lokaler KI ist das nicht nötig
+
 ## 1.18.2
 - Lokale Jarvis-Stimme: „Einrichten“ erkennt die Grafikkarte und wählt die passende PyTorch-Version (GTX 10xx und ältere: CUDA 12.6, RTX 20xx bis RTX 50xx: CUDA 13 bzw. 12.8) und zeigt vorher an, was erkannt wurde
 - Rechengenauigkeit passend zur Karte (ältere Karten rechnen in voller Genauigkeit, weil das dort schneller ist)
