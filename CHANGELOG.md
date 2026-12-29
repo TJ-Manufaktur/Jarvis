@@ -1,7 +1,7 @@
 # Änderungen
 
-## 1.18.0-beta.1
-- Beta: Lokale Jarvis-Stimme – eine eigene, selbst entworfene Stimme (Qwen3-TTS), berechnet auf deiner NVIDIA-Grafikkarte, ohne Internet. Einrichten unter Einstellungen → Sprache → „Jarvis-Stimme lokal (Beta)“ (einmalig ca. 8 bis 12 GB), danach als Stimme „Jarvis lokal“ wählen
+## 1.18.0
+- Lokale Jarvis-Stimme – eine eigene, selbst entworfene Stimme (Qwen3-TTS), berechnet auf deiner NVIDIA-Grafikkarte, ohne Internet. Einrichten unter Einstellungen → Sprache → „Jarvis-Stimme lokal (Beta)“ (einmalig ca. 8 bis 12 GB), danach als Stimme „Jarvis lokal“ wählen
 - Ohne Vorlage entwirft Jarvis die Stimme beim ersten Start selbst; eine selbst entworfene Vorlage (z. B. vom Mac) kann übernommen werden
 - Solange die lokale Stimme noch lädt, spricht Florian
 
