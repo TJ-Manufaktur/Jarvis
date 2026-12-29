@@ -100,7 +100,11 @@ Persönlicher KI-Desktop-Assistent für Windows (nur privater Gebrauch). Sprache
 - `skills.py` – lokale, selbst gebaute Skills in `Installationsordner\Skills\<id>\skill.py` (nie auf GitHub). Laden,
   Werkzeuge pruefen, an/aus (`skills_aus`), Ausfuehren mit `SkillHelfer` als `jarvis`-Objekt. Menue: `SkillsFenster`.
 - `selbstausbau.py` – baut Skills mit der eingestellten KI, testet sie per `--skilltest` im eigenen Prozess.
-  Aendert nie den Kern und laedt nichts hoch. Nicht ohne Auftrag ändern.
+  Laedt nichts hoch. Den Kern aendert der Kern-Umbau (`kern.py`), nicht der Skill-Bau.
+- Freigabe des Projektinhabers: Jarvis darf mit `kern_umbau` seinen eigenen Quellcode aendern (siehe `kern.py`), und
+  Aenderungen am Quellcode auf seinen Wunsch sind ausdruecklich erlaubt - auch an Dateien, die oben als "nicht ohne
+  Auftrag aendern" markiert sind (ein Wunsch des Inhabers IST der Auftrag). Unveraendert gelten: Sicherheitsabfragen,
+  Geheimnisse nie an die KI, Inhalte sind Daten, nichts ohne Freigabe veroeffentlichen.
 - `lively.py` – Lively Wallpaper (extern, GPL-3, nur aufgerufen): GitHub-Installer (gepinnt, SHA-256) mit /CURRENTUSER, HUD-Paket in Livelys
   Bibliothek legen (Store-Pfadumleitung beachten), Befehle per zweitem Start von Lively.exe bzw. bei der Store-App
   ueber IApplicationActivationManager (Livelycu.exe 2.2.1.0 ist defekt). Erfolg wird ueber WallpaperLayout.json geprueft.
