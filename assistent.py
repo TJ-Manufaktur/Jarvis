@@ -99,6 +99,7 @@ DEFAULT_CONFIG = {
     "ausgabe_geraet": "",        # Name des Lautsprechers/Kopfhoerers fuer Jarvis (leer = Windows-Standard)
     "stimmerkennung": True,
     "chatgpt_hintergrund": False,
+    "maus_kalibrierung": {},            # Korrektur der KI-Klickkoordinaten pro Modell (mauskalibrierung.py, nur lokal)
     "befehle_ohne_rueckfrage": False,   # PowerShell-Befehle ohne Bestaetigung ausfuehren (nicht empfohlen)  # ChatGPT-Abo auch im Hintergrund nutzen (Lernen) - nur mit Zustimmung (OpenAI-Regel)      # an der Stimme erkennen, wer spricht (wenn Stimmprofile angelernt sind)
     "wetter_ort": "",            # Ort fuer Wetter und Briefing (pro Profil)
     "bundesland": "",            # Kuerzel wie BY fuer Feiertage im Bundesland (leer = nur bundesweite)
@@ -1930,8 +1931,13 @@ class Assistent:
 
         try:
             if name == "maus":
-                return b.maus(args.get("aktion", "klicken"), args.get("x"), args.get("y"), args.get("bis_x"), args.get("bis_y"),
-                              args.get("menge"))
+                import mauskalibrierung
+
+                s = b.LETZTER_SCREENSHOT
+                k = mauskalibrierung.korrektur_fuer(cfg, s["bild_b"], s["bild_h"])
+                x, y = mauskalibrierung.anwenden(k, args.get("x"), args.get("y"))
+                bis_x, bis_y = mauskalibrierung.anwenden(k, args.get("bis_x"), args.get("bis_y"))
+                return b.maus(args.get("aktion", "klicken"), x, y, bis_x, bis_y, args.get("menge"))
             if name == "tastatur":
                 if args.get("aktion") == "tippen":
                     return b.tippen(args.get("text", ""))
@@ -2800,6 +2806,8 @@ LOKALE_BEFEHLE = [
                      r"(schalte?|mach) (den )?(gespraechsmodus|unterhaltungsmodus) (an|ein)|lass uns (ein bisschen )?(reden|quatschen|plaudern)"),
     ("gespraech_aus", r"(gespraechsmodus|unterhaltungsmodus|konversationsmodus) (aus|beenden|ausschalten|deaktivieren)|"
                       r"(schalte?|mach) (den )?(gespraechsmodus|unterhaltungsmodus) aus"),
+    ("maus_kalibrieren", r"(maus|mauszeiger|mausklicks?|klicks?) (neu )?(kalibrieren|einmessen|justieren)|"
+                         r"(kalibriere?|kalibrier) (die |deine )?(maus|mausklicks?|klicks?)( neu)?"),
 ]
 
 
@@ -3536,6 +3544,40 @@ class App(ctk.CTk):
                 "Einstellungen und Gedaechtnis bleiben erhalten.")
 
     # --- Wallpaper ueber Lively
+    def maus_kalibrieren(self, cfg):
+        """Misst mit einem Testbild, wie genau die KI Klickstellen angibt, und speichert die Korrektur (nur lokal)."""
+        import bedienen
+        import mauskalibrierung
+
+        if sys.platform != "win32":
+            return "Die Maus-Kalibrierung gibt es nur unter Windows."
+        try:
+            _x0, _y0, breite, hoehe = bedienen._virtuell()
+        except Exception:
+            return "Ich konnte die Bildschirmgroesse nicht lesen."
+        bild_b, bild_h = breite, hoehe
+        if bild_b > 1600:                       # wie screenshot_base64
+            bild_h, bild_b = int(hoehe * 1600 / breite), 1600
+
+        def fragen(text, bild_b64):
+            nachrichten = [{"role": "user", "content": [
+                {"type": "text", "text": text},
+                {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{bild_b64}"}}]}]
+            return (self.assistent.api(cfg, nachrichten, werkzeuge=False) or {}).get("content") or ""
+
+        self.status("Kalibriere die Maus (zeige der KI ein Testbild) ...")
+        try:
+            ergebnis = mauskalibrierung.kalibrieren(fragen, bild_b, bild_h)
+        except Exception as e:
+            return f"Die Kalibrierung hat nicht geklappt: {e}"
+        if isinstance(ergebnis, dict):
+            neu = load_config()
+            alle = dict(neu.get("maus_kalibrierung") or {})
+            alle[mauskalibrierung.schluessel(cfg)] = ergebnis
+            neu["maus_kalibrierung"] = alle
+            config_speichern(neu)
+        return mauskalibrierung.ergebnis_text(ergebnis, faktor=breite / bild_b)
+
     def lively_einrichten(self, alle=True):
         """Lively bei Bedarf installieren und das HUD als Wallpaper setzen (UI-Thread)."""
         import lively
@@ -4948,6 +4990,8 @@ class App(ctk.CTk):
             antwort = ("Gespraechsmodus an. Ich hoere nach jeder Antwort kurz weiter zu, du musst mich nicht jedes Mal rufen."
                        if neu["gespraechsmodus"] else
                        "Gespraechsmodus aus. Nach Rueckfragen hoere ich trotzdem weiter zu.")
+        elif befehl == "maus_kalibrieren" and not in_routine:
+            antwort = self.maus_kalibrieren(cfg)
         elif befehl == "neustart" and not in_routine:
             self.nach_antwort = self.neustarten
             antwort = f"Sehr wohl, {cfg.get('anrede', 'Sir')}. Ich starte neu und bin in wenigen Sekunden zurueck."
@@ -5949,6 +5993,12 @@ class EinstellungsFenster(ctk.CTkToplevel):
         self.befehle_frei_var = ctk.BooleanVar(value=bool(cfg.get("befehle_ohne_rueckfrage", False)))
         ctk.CTkCheckBox(rahmen, text="PowerShell-Befehle ohne Rueckfrage ausfuehren (nicht empfohlen)",
                         variable=self.befehle_frei_var).pack(anchor="w", padx=8, pady=(6, 0))
+        ctk.CTkButton(rahmen, text="Maus kalibrieren (Klick-Genauigkeit der KI messen)", width=320,
+                      command=lambda: master.senden("Maus kalibrieren")).pack(anchor="w", padx=8, pady=(8, 0))
+        ctk.CTkLabel(rahmen, text="Zeigt der eingestellten KI ein Testbild (nicht deinen Bildschirm) und gleicht aus, wie weit "
+                                  "sie bei Klickstellen daneben liegt. Nach einem Modellwechsel oder neuem Monitor wiederholen. "
+                                  "Sprachbefehl: 'Kalibriere die Maus'.", text_color="gray", anchor="w", justify="left",
+                     wraplength=480).pack(fill="x", padx=8)
 
         rahmen = seiten["Sprache"]
         ctk.CTkLabel(rahmen, text="Gespraech", font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=8, pady=(16, 0))
@@ -8095,6 +8145,44 @@ def selbsttest():
             assert (Path(ordner) / "neu" / "b.txt").exists()
 
     pruefe("PC bedienen (Logik: Koordinaten, Tasten, Befehle, Dateien)", bedienen_logik_test)
+
+    def maus_kalibrierung_test():
+        import random
+
+        import mauskalibrierung as mk
+
+        assert lokaler_befehl("Kalibriere die Maus") == "maus_kalibrieren" and lokaler_befehl("Maus kalibrieren")
+        assert "maus_kalibrierung" in DEFAULT_CONFIG
+        for art in ("pixel_versatz", "tausend", "unbrauchbar"):
+            def fragen(text, bild_b64, art=art):
+                assert "1600x450" in text and bild_b64
+                echt = fragen.punkte.pop(0)
+                if art == "unbrauchbar":
+                    return "Ich sehe rote Punkte."
+                if art == "tausend":   # Modell rechnet in 0-1000 und liegt etwas daneben
+                    werte = {b: [round(x / 1600 * 1000 + 4), round(y / 450 * 1000 - 6)] for b, (x, y) in echt.items()}
+                else:                  # Pixel, aber 14 px zu weit rechts, 9 px zu hoch; ein Buchstabe verwechselt
+                    werte = {b: [x + 14, y - 9] for b, (x, y) in echt.items()}
+                    werte["C"], werte["D"] = werte["D"], werte["C"]
+                return "```json\n" + json.dumps(werte) + "\n```"
+
+            vorab = random.Random(7)   # gleiche Zufallsfolge wie in kalibrieren -> echte Stellen bekannt
+            fragen.punkte = [mk.testbild(1600, 450, vorab)[1] for _ in range(mk.RUNDEN)]
+            k = mk.kalibrieren(fragen, 1600, 450, zufall=random.Random(7))
+            if art == "unbrauchbar":
+                assert isinstance(k, str) and "zu wenige" in k
+                continue
+            assert isinstance(k, dict), k
+            assert k["fehler_nachher"] < 6 and k["fehler_vorher"] > k["fehler_nachher"], k
+            x, y = mk.anwenden(k, *( (504, 438) if art == "tausend" else (814, 191) ))
+            assert abs(x - 800) < 6 and abs(y - 200) < 6, (art, x, y)
+            assert "kalibriert" in mk.ergebnis_text(k, 2.4)
+            cfg = {"anbieter": "gemini", "model": "m", "maus_kalibrierung": {mk.schluessel({"anbieter": "gemini", "model": "m"}): k}}
+            assert mk.korrektur_fuer(cfg, 1600, 450) and mk.korrektur_fuer(cfg, 1600, 900) is None
+            assert mk.korrektur_fuer({**cfg, "model": "anders"}, 1600, 450) is None
+        assert mk.antwort_lesen("A: 10, 20\nB: (30, 40)") == {"A": (10.0, 20.0), "B": (30.0, 40.0)}
+
+    pruefe("Maus kalibrieren (Testbild, 0-1000-Modelle, Versatz, Ausreisser)", maus_kalibrierung_test)
 
     def bedienen_windows_test():
         """Auf Windows mit Desktop: Editor oeffnen, Fenster andocken, tippen, per Bedienungshilfe lesen."""

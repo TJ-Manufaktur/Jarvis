@@ -39,6 +39,8 @@ Persönlicher KI-Desktop-Assistent für Windows (nur privater Gebrauch). Sprache
 - `bildaufnahme.py` – Bildschirmfoto: GDI (PIL), ist ein Monitor schwarz (Vollbild/DirectX), zusaetzlich Desktop
   Duplication (DXGI per ctypes, DPI nur pro Thread). Geschuetzte Inhalte (DRM, Aufnahmeschutz) nie umgehen, nur `HINWEIS`
   an die KI (`aufnahme_hinweis`).
+- `mauskalibrierung.py` – Maus kalibrieren: Testbild (kein echter Bildschirm) mit 9 Markierungen an die KI, lineare
+  Korrektur je Achse pro Modell und Screenshot-Groesse (`maus_kalibrierung`), angewendet in `Assistent.bedienen` (maus).
 - `kochen.py` – Kochmodus (`Kochsitzung`, lokale Befehle weiter/zurueck/Zutaten/Timer), gestartet ueber Werkzeug `kochmodus`.
 - `pakete.py` – Paketstand aus Versandmails (IMAP nur lesen, App-Passwort per DPAPI in `postfach_zugang.json`, pro Profil
   eine Liste von bis zu 6 Postfaechern, `zugaenge_laden`/`alle_lesen`; alte Einzel-Eintraege werden weiter gelesen).
