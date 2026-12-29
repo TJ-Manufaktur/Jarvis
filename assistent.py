@@ -67,6 +67,12 @@ DEFAULT_CONFIG = {
     "api_key": "",
     "model": "gemini-3.5-flash-lite",
     "lokal_nachdenken": False,   # Ollama-Modelle (Qwen, Gemma) vor der Antwort "nachdenken" lassen (langsamer)
+    "coding_aktiv": False,       # Coding-Modell: Programmier-Fragen an ein eigenes Modell (modellwahl.py)
+    "coding_anbieter": "claude_abo",   # claude_abo | antigravity | chatgpt_abo | ollama | gleich
+    "coding_modell": "sonnet",
+    "ausweich_aktiv": False,     # bei Limit (z. B. Gemini kostenlos aufgebraucht) automatisch wechseln
+    "ausweich_anbieter": "claude_abo",  # claude_abo | chatgpt_abo | ollama
+    "ausweich_modell": "haiku",
     "mac_aktiv": False,          # Ollama auf dem Mac im Heimnetz nutzen (entfernte_ki.py), dieser PC ist die Reserve
     "mac_adresse": "",           # name@ip-adresse fuer SSH
     "mac_modell": "qwen3.5:35b",
@@ -2114,8 +2120,32 @@ class Assistent:
         return f"Unbekanntes Werkzeug: {name}"
 
     def api(self, cfg, nachrichten, werkzeuge=True, lang=False):
-        """lang=True: laengeres Zeitlimit (z. B. wenn die KI einen Skill programmiert)."""
+        """lang=True: laengeres Zeitlimit (z. B. wenn die KI einen Skill programmiert).
+        Ist beim Anbieter das Limit erreicht (z. B. Gemini kostenlos), weicht Jarvis auf den Ausweich-Anbieter aus
+        (modellwahl.py) - bei lokaler KI nie."""
+        import modellwahl
+
+        if modellwahl.ausweichen_laeuft(cfg):
+            return self._api(modellwahl.ausweich_cfg(cfg), nachrichten, werkzeuge, lang)
+        try:
+            return self._api(cfg, nachrichten, werkzeuge, lang)
+        except Exception as e:
+            limit = isinstance(e, modellwahl.LimitFehler) or modellwahl.ist_limit_text(str(e))
+            if not limit or not modellwahl.ausweich_moeglich(cfg):
+                raise
+            modellwahl.limit_merken(cfg, str(e))
+            ziel = modellwahl.ausweich_cfg(cfg)
+            bis = time.strftime("%H:%M", time.localtime(modellwahl.ZUSTAND["bis"]))
+            try:
+                self.ui.status(f"Limit bei {cfg.get('anbieter')} erreicht - nutze bis {bis} Uhr {ziel['anbieter']}.")
+            except Exception:
+                pass
+            return self._api(ziel, nachrichten, werkzeuge, lang)
+
+    def _api(self, cfg, nachrichten, werkzeuge=True, lang=False):
         anbieter = cfg.get("anbieter", "openrouter")
+        if anbieter == "antigravity":
+            return antigravity_anfrage(cfg, nachrichten, zeitlimit=600 if lang else 170)
         if anbieter == "claude_abo":
             return claude_abo_anfrage(cfg, nachrichten, werkzeuge, zeitlimit=600 if lang else 120)
         if anbieter == "chatgpt_abo":
@@ -2192,10 +2222,13 @@ class Assistent:
         )
 
     def _auswerten(self, r):
+        import modellwahl
+
         if r.status_code == 429:
-            raise RuntimeError("Tageslimit oder Minutenlimit des KI-Anbieters erreicht. Kurz warten oder Anbieter wechseln.")
+            raise modellwahl.LimitFehler("Tageslimit oder Minutenlimit des KI-Anbieters erreicht (429). Kurz warten oder "
+                                         "Anbieter wechseln. " + str(getattr(r, "text", ""))[:300])
         if r.status_code == 503:
-            raise RuntimeError("Der KI-Anbieter ist gerade ueberlastet (503). In ein paar Minuten nochmal versuchen.")
+            raise modellwahl.LimitFehler("Der KI-Anbieter ist gerade ueberlastet (503). In ein paar Minuten nochmal versuchen.")
         if r.status_code != 200:
             raise RuntimeError(f"API-Fehler {r.status_code}: {r.text[:500]}")
         daten = r.json()
@@ -2207,6 +2240,14 @@ class Assistent:
         cfg = load_config()
         if not cfg.get("api_key") and cfg.get("anbieter") not in OHNE_SCHLUESSEL:
             return "Bitte zuerst in den Einstellungen einen KI-Anbieter waehlen und den API-Schluessel eintragen."
+
+        import modellwahl
+
+        normal_cfg = cfg
+        cfg, coding = modellwahl.waehlen(cfg, f"{text}\n{anhang or ''}"[:4000], getattr(self, "letzte_coding", False))
+        self.letzte_coding = coding
+        if coding:
+            self.ui.status(f"Programmier-Frage - frage das Coding-Modell ({cfg['anbieter']} {cfg['model']}) ...")
 
         inhalt_text = text
         if anhang:
@@ -2231,7 +2272,15 @@ class Assistent:
             # Verlauf darf nicht mit einer Werkzeug-Antwort beginnen
             while len(nachrichten) > 1 and nachrichten[1]["role"] == "tool":
                 nachrichten.pop(1)
-            antwort = self.api(cfg, nachrichten, werkzeuge=self.werkzeug_liste())
+            try:
+                antwort = self.api(cfg, nachrichten, werkzeuge=self.werkzeug_liste())
+            except Exception as e:
+                if not coding:
+                    raise
+                print(f"Coding-Modell nicht erreichbar: {e}")      # z. B. nicht angemeldet, nicht installiert
+                self.ui.status("Coding-Modell nicht erreichbar - nehme das normale Modell.")
+                cfg, coding = normal_cfg, False
+                antwort = self.api(cfg, nachrichten, werkzeuge=self.werkzeug_liste())
             aufrufe = antwort.get("tool_calls") or []
             eintrag = {"role": "assistant", "content": antwort.get("content") or ""}
             if aufrufe:
@@ -2360,6 +2409,77 @@ def _werkzeug_liste_text(liste=None):
         params = ", ".join(f.get("parameters", {}).get("properties", {}).keys())
         zeilen.append(f"- {f['name']}({params}): {f['description']}")
     return "\n".join(zeilen)
+
+
+def _agy_befehl():
+    """Antigravity CLI (agy) von Google - offizielles Programm, einmal interaktiv mit 'agy' anmelden."""
+    import shutil
+
+    for name in ("agy", "agy.exe", "agy.cmd"):
+        pfad = shutil.which(name)
+        if pfad:
+            return pfad
+    for kandidat in (Path.home() / ".local" / "bin" / "agy.exe", Path.home() / ".antigravity" / "bin" / "agy.exe",
+                     Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Antigravity" / "bin" / "agy.exe"):
+        if kandidat.exists():
+            return str(kandidat)
+    return None
+
+
+AGY_MAX_ZEICHEN = 24000   # Kommandozeile unter Windows ist begrenzt (32767 Zeichen)
+
+
+def antigravity_eingabe(nachrichten):
+    """Gespraech als ein Text fuer 'agy -p' (ohne Jarvis-Werkzeuge, ohne Bilder), auf die Laenge gekuerzt."""
+    system = nachrichten[0]["content"] if nachrichten and nachrichten[0]["role"] == "system" else ""
+    bilder = []
+    gespraech = _nachrichten_als_text([n for n in nachrichten if n.get("role") in ("user", "assistant")], bilder)
+    for b in bilder:
+        try:
+            os.remove(b)
+        except OSError:
+            pass
+    kopf = ("Du antwortest als Jarvis, ein persoenlicher Assistent, auf eine Programmier-Frage. Antworte auf Deutsch, "
+            "konkret und fachlich korrekt. Fuehre keine Befehle aus und aendere keine Dateien - nur antworten.\n\n"
+            "Hinweise zu Jarvis (gekuerzt):\n" + system[:4000])
+    platz = max(2000, AGY_MAX_ZEICHEN - len(kopf) - 200)
+    return f"{kopf}\n\nGespraech (das Neueste unten):\n{gespraech[-platz:]}"
+
+
+def antigravity_anfrage(cfg, nachrichten, zeitlimit=170):
+    """Antwort ueber die offizielle Antigravity CLI im Kopfmodus (agy -p, Ausgabe JSON). Laeuft in einem leeren
+    Ordner, ohne Freigaben - Aktionen, die eine Freigabe braeuchten, lehnt agy dort von selbst ab."""
+    import subprocess
+
+    import modellwahl
+
+    befehl = _agy_befehl()
+    if not befehl:
+        raise RuntimeError("Die Antigravity CLI (agy) ist nicht installiert. Installation: antigravity.google, danach "
+                           "einmal 'agy' in der Eingabeaufforderung starten und mit dem Google-Konto anmelden.")
+    ordner = Path(tempfile.gettempdir()) / "jarvis_agy"
+    ordner.mkdir(exist_ok=True)
+    argumente = [befehl, "-p", antigravity_eingabe(nachrichten), "--output-format", "json",
+                 "--print-timeout", f"{int(zeitlimit) - 10}s"]
+    if (cfg.get("model") or "").strip():
+        argumente += ["--model", cfg["model"].strip()]
+    try:
+        ergebnis = subprocess.run(argumente, capture_output=True, text=True, encoding="utf-8", timeout=zeitlimit,
+                                  stdin=subprocess.DEVNULL, cwd=str(ordner),
+                                  creationflags=0x08000000 if sys.platform == "win32" else 0)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("Antigravity hat nicht rechtzeitig geantwortet.")
+    try:
+        daten = json.loads((ergebnis.stdout or "").strip().splitlines()[-1])
+    except (json.JSONDecodeError, IndexError):
+        fehler = (ergebnis.stderr or ergebnis.stdout or "").strip()[:400]
+        if "authentication required" in fehler.lower():
+            fehler = "Nicht angemeldet - einmal 'agy' starten und anmelden."
+        raise (modellwahl.LimitFehler if modellwahl.ist_limit_text(fehler) else RuntimeError)(f"Antigravity: {fehler}")
+    if str(daten.get("status", "SUCCESS")).upper() != "SUCCESS" or daten.get("error"):
+        text = str(daten.get("error") or daten.get("status"))[:400]
+        raise (modellwahl.LimitFehler if modellwahl.ist_limit_text(text) else RuntimeError)(f"Antigravity: {text}")
+    return {"content": str(daten.get("response") or "").strip()}
 
 
 def _claude_befehl():
@@ -3714,9 +3834,12 @@ class App(ctk.CTk):
             threading.Thread(target=vorlesen, args=(text, load_config()), kwargs={"hud": True}, daemon=True).start()
 
     def _ausbau_arbeiten(self, auftrag, skill_id=None):
+        import modellwahl
         import selbstausbau
 
         cfg = load_config()
+        if modellwahl.gilt(cfg):
+            cfg = modellwahl.coding_cfg(cfg)      # Skills programmieren -> Coding-Modell
 
         def ki(nachrichten):
             return self.assistent.api(cfg, nachrichten, werkzeuge=False, lang=True).get("content") or ""
@@ -5932,6 +6055,8 @@ class EinstellungsFenster(ctk.CTkToplevel):
         rahmen = seiten["KI"]
         feld("model", "Modell (wird beim Wechsel des Anbieters automatisch gesetzt)")
         self.mac_bereich(rahmen, cfg, feld)
+        self.coding_bereich(rahmen, cfg)
+        self.ausweich_bereich(rahmen, cfg)
         rahmen = seiten["Persoenlichkeit"]
         feld("name", "Name des Assistenten")
         ctk.CTkLabel(rahmen, text=f"Persoenliche Einstellungen (Anrede, Charakter, Wetter-Ort, ...) gelten fuer das Profil: "
@@ -6311,6 +6436,71 @@ class EinstellungsFenster(ctk.CTkToplevel):
         threading.Thread(target=arbeiten, daemon=True).start()
 
     # --- KI auf dem Mac
+    CODING_ANBIETER = {"claude_abo": "Claude ueber dein Abo (Claude Code)",
+                       "antigravity": "Gemini ueber Antigravity CLI (Google-Konto)",
+                       "chatgpt_abo": "ChatGPT ueber dein Abo", "ollama": "Lokal mit Ollama",
+                       "gleich": "Gleicher Anbieter wie oben"}
+    AUSWEICH_ANBIETER = {"claude_abo": "Claude ueber dein Abo (Claude Code)", "chatgpt_abo": "ChatGPT ueber dein Abo",
+                         "ollama": "Lokal mit Ollama"}
+
+    def _modell_zeile(self, rahmen, anbieter_dict, anbieter, modell, auswahl_var_name, box_name):
+        import modellwahl
+
+        zeile = ctk.CTkFrame(rahmen, fg_color="transparent")
+        zeile.pack(fill="x", padx=8, pady=(6, 0))
+        var = ctk.StringVar(value=anbieter_dict.get(anbieter, list(anbieter_dict.values())[0]))
+        alle = []
+        for k in anbieter_dict:
+            alle += [m for m in modellwahl.VORSCHLAEGE.get(k, []) if m and m not in alle]
+        box = ctk.CTkComboBox(zeile, values=alle or [""], width=200)
+        box.set(modell or "")
+
+        def neu(anzeige):
+            k = next((k for k, v in anbieter_dict.items() if v == anzeige), "")
+            box.set((modellwahl.VORSCHLAEGE.get(k) or [""])[0])
+
+        ctk.CTkOptionMenu(zeile, values=list(anbieter_dict.values()), variable=var, command=neu, width=290).pack(side="left")
+        box.pack(side="left", padx=6)
+        setattr(self, auswahl_var_name, var)
+        setattr(self, box_name, box)
+
+    def coding_bereich(self, rahmen, cfg):
+        """Eigenes Modell fuer Programmier-Fragen."""
+        ctk.CTkLabel(rahmen, text="Coding-Modell", font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=8, pady=(16, 0))
+        ctk.CTkLabel(rahmen, text="Bei Fragen rund ums Programmieren (Code, Fehlermeldungen, Skripte, Skills bauen) nimmt "
+                                  "Jarvis dieses Modell, sonst das normale oben. Erkannt wird das auf dem PC ohne KI; kurze "
+                                  "Nachfragen bleiben beim Coding-Modell. Claude: Claude Code installieren und einmal mit "
+                                  "'claude' anmelden (Modell z. B. sonnet). Antigravity: Antigravity CLI installieren und "
+                                  "einmal mit 'agy' anmelden (Modell leer = Standard) - antwortet nur, ohne PC-Steuerung. "
+                                  "Klappt das Coding-Modell nicht, antwortet das normale.", text_color="gray", anchor="w",
+                     justify="left", wraplength=600).pack(fill="x", padx=8)
+        self.coding_an_var = ctk.BooleanVar(value=bool(cfg.get("coding_aktiv")))
+        ctk.CTkCheckBox(rahmen, text="Fuer Programmier-Fragen ein eigenes Modell nehmen",
+                        variable=self.coding_an_var).pack(anchor="w", padx=8, pady=(6, 0))
+        self._modell_zeile(rahmen, self.CODING_ANBIETER, cfg.get("coding_anbieter", "claude_abo"),
+                           cfg.get("coding_modell", "sonnet"), "coding_anbieter_var", "coding_modell_box")
+
+    def ausweich_bereich(self, rahmen, cfg):
+        """Automatisch wechseln, wenn das Limit (z. B. Gemini kostenlos) aufgebraucht ist."""
+        import modellwahl
+
+        ctk.CTkLabel(rahmen, text="Bei Limit automatisch wechseln", font=("Segoe UI", 15, "bold"), anchor="w"
+                     ).pack(fill="x", padx=8, pady=(16, 0))
+        ctk.CTkLabel(rahmen, text="Ist beim Anbieter oben das Limit erreicht (z. B. Gemini kostenlos fuer heute aufgebraucht), "
+                                  "antwortet Jarvis automatisch ueber diesen Anbieter - beim Tageslimit bis es um ca. 9 Uhr "
+                                  "wieder frei ist, sonst fuer ein paar Minuten. Mit lokaler KI (Ollama) oben ist das nicht "
+                                  "noetig.", text_color="gray", anchor="w", justify="left", wraplength=600
+                     ).pack(fill="x", padx=8)
+        self.ausweich_an_var = ctk.BooleanVar(value=bool(cfg.get("ausweich_aktiv")))
+        ctk.CTkCheckBox(rahmen, text="Bei Limit automatisch wechseln", variable=self.ausweich_an_var
+                        ).pack(anchor="w", padx=8, pady=(6, 0))
+        self._modell_zeile(rahmen, self.AUSWEICH_ANBIETER, cfg.get("ausweich_anbieter", "claude_abo"),
+                           cfg.get("ausweich_modell") or (modellwahl.VORSCHLAEGE.get(cfg.get("ausweich_anbieter")) or [""])[0],
+                           "ausweich_anbieter_var", "ausweich_modell_box")
+        if modellwahl.ZUSTAND["bis"] > time.time():
+            ctk.CTkLabel(rahmen, text="Gerade aktiv bis " + time.strftime("%H:%M", time.localtime(modellwahl.ZUSTAND["bis"]))
+                         + " Uhr.", text_color="#e0a040", anchor="w").pack(fill="x", padx=8)
+
     def mac_bereich(self, rahmen, cfg, feld):
         ctk.CTkLabel(rahmen, text="KI auf dem Mac", font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=8, pady=(16, 0))
         ctk.CTkLabel(rahmen, text="Ollama rechnet auf einem Mac im Heimnetz, Jarvis bleibt hier. Antwortet der Mac nicht, "
@@ -6799,6 +6989,15 @@ class EinstellungsFenster(ctk.CTkToplevel):
         cfg["anbieter"] = self.anbieter_namen.get(self.anbieter_var.get(), "gemini")
         cfg["chatgpt_hintergrund"] = bool(self.chatgpt_hintergrund_var.get())
         cfg["mac_aktiv"] = bool(self.mac_aktiv_var.get())
+        if hasattr(self, "coding_an_var"):
+            cfg["coding_aktiv"] = bool(self.coding_an_var.get())
+            cfg["coding_anbieter"] = next((k for k, v in self.CODING_ANBIETER.items()
+                                           if v == self.coding_anbieter_var.get()), "claude_abo")
+            cfg["coding_modell"] = self.coding_modell_box.get().strip()
+            cfg["ausweich_aktiv"] = bool(self.ausweich_an_var.get())
+            cfg["ausweich_anbieter"] = next((k for k, v in self.AUSWEICH_ANBIETER.items()
+                                             if v == self.ausweich_anbieter_var.get()), "claude_abo")
+            cfg["ausweich_modell"] = self.ausweich_modell_box.get().strip()
         cfg["mac_modell"] = cfg.get("mac_modell") or DEFAULT_CONFIG["mac_modell"]
         if cfg["mac_aktiv"]:
             import entfernte_ki
@@ -8900,6 +9099,61 @@ def selbsttest():
         return f"Ollama: {len(gesendet[0]['tools'])} statt {len(TOOLS)} Werkzeuge bei einer Wetterfrage"
 
     pruefe("Lokale KI: Werkzeug-Vorauswahl", werkzeugwahl_pruefen)
+
+    def modellwahl_pruefen():
+        import modellwahl
+        import modellwahl_test
+
+        assert modellwahl_test.pruefen()
+        gefragt = []
+
+        class Ui:
+            def status(self, t):
+                pass
+
+        a = Assistent(Ui())
+
+        def _api(cfg, nachrichten, werkzeuge=True, lang=False):
+            gefragt.append(f"{cfg['anbieter']}:{cfg['model']}")
+            if cfg["model"] == "kaputt":
+                raise RuntimeError("nicht angemeldet")
+            if cfg["anbieter"] == "gemini" and cfg.get("_limit"):
+                raise modellwahl.LimitFehler("429 Quota exceeded for GenerateRequestsPerDay")
+            return {"content": "ok"}
+
+        a._api = _api
+        a.werkzeug_liste = lambda: []
+        basis = dict(DEFAULT_CONFIG, anbieter="gemini", model="gemini-x", api_key="test", coding_aktiv=True, coding_anbieter="claude_abo",
+                     coding_modell="sonnet", ausweich_aktiv=True, ausweich_anbieter="claude_abo", ausweich_modell="haiku")
+        alt = globals()["load_config"]
+        modellwahl.zuruecksetzen()
+        try:
+            globals()["load_config"] = lambda: dict(basis)
+            a.frage("Warum kommt bei mir ein KeyError in Zeile 12?")
+            a.frage("und jetzt das Ganze in JavaScript?")
+            a.frage("Wie wird das Wetter morgen?")
+            assert gefragt == ["claude_abo:sonnet", "claude_abo:sonnet", "gemini:gemini-x"], gefragt
+            basis["coding_modell"] = "kaputt"                         # Coding-Modell klappt nicht -> normales
+            gefragt.clear()
+            assert a.frage("Schreib mir ein Python-Skript") == "ok" and gefragt == ["claude_abo:kaputt", "gemini:gemini-x"]
+            basis.update(coding_aktiv=False, _limit=True)              # Gemini-Tageslimit -> Claude, und dabei bleiben
+            gefragt.clear()
+            assert a.frage("Wie wird das Wetter?") == "ok" and a.frage("Und morgen?") == "ok"
+            assert gefragt == ["gemini:gemini-x", "claude_abo:haiku", "claude_abo:haiku"], gefragt
+            modellwahl.zuruecksetzen()
+            basis.update(anbieter="ollama", model="qwen3.5:9b")         # lokale KI: nie ausweichen
+            gefragt.clear()
+            a.frage("Wie wird das Wetter?")
+            assert gefragt == ["ollama:qwen3.5:9b"]
+            # Antigravity: Eingabe passt auf die Kommandozeile, Werkzeuge fehlen absichtlich
+            lang_n = [{"role": "system", "content": "S" * 50000}] + [{"role": "user", "content": "x" * 50000}]
+            assert len(antigravity_eingabe(lang_n)) <= AGY_MAX_ZEICHEN
+        finally:
+            globals()["load_config"] = alt
+            modellwahl.zuruecksetzen()
+        return "Coding-Modell, Rueckfall und Ausweichen bei Limit (simuliert)"
+
+    pruefe("Modellwahl: Coding-Modell und Ausweichen bei Limit", modellwahl_pruefen)
 
     def ollama_weg_pruefen():
         import lokale_ki_test

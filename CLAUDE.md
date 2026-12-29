@@ -48,6 +48,10 @@ Persönlicher KI-Desktop-Assistent für Windows (nur privater Gebrauch). Sprache
   eigener Umgebung `%LOCALAPPDATA%\Jarvis\qwen_tts` (uv gepinnt per SHA-256, PyTorch cu128, sichtbares PowerShell-Fenster),
   Server nur auf 127.0.0.1:8008 (`/status`, `/speak` -> WAV). Stimme `qwen:jarvis`; nicht bereit -> diese Antwort mit Florian.
   Vorlage nur selbst entworfene Stimmen (VoiceDesign), nie Aufnahmen echter Personen. `qwen_stimme_test.py`.
+- `modellwahl.py` – Coding-Modell (Programmier-Fragen ohne KI erkannt -> `coding_anbieter`/`coding_modell`, z. B. Claude-Abo
+  oder Antigravity CLI `agy -p` (`antigravity_anfrage`, nur Text, ohne Werkzeuge); Fehler -> normales Modell) und Ausweichen
+  bei Limit (`LimitFehler`, 429/503/Quota -> `ausweich_anbieter` bis zum Zuruecksetzen, nie bei Ollama). Ausweichen sitzt in
+  `Assistent.api` (eigentlicher Aufruf `_api`). `modellwahl_test.py`.
 - `kochen.py` – Kochmodus (`Kochsitzung`, lokale Befehle weiter/zurueck/Zutaten/Timer), gestartet ueber Werkzeug `kochmodus`.
 - `pakete.py` – Paketstand aus Versandmails (IMAP nur lesen, App-Passwort per DPAPI in `postfach_zugang.json`, pro Profil
   eine Liste von bis zu 6 Postfaechern, `zugaenge_laden`/`alle_lesen`; alte Einzel-Eintraege werden weiter gelesen).
