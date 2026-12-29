@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.18.1
+- Lokale Jarvis-Stimme: Modell wählbar – „Beste Qualität (1.7B)“ oder „Schneller (0.6B)“ gegen Pausen zwischen den Sätzen; das kleinere Modell wird beim ersten Mal automatisch geladen
+- „Zustand“ zeigt, wie lange die Grafikkarte für einen Satz rechnet und wie lang er gesprochen ist
+
 ## 1.18.0
 - Lokale Jarvis-Stimme – eine eigene, selbst entworfene Stimme (Qwen3-TTS), berechnet auf deiner NVIDIA-Grafikkarte, ohne Internet. Einrichten unter Einstellungen → Sprache → „Jarvis-Stimme lokal (Beta)“ (einmalig ca. 8 bis 12 GB), danach als Stimme „Jarvis lokal“ wählen
 - Ohne Vorlage entwirft Jarvis die Stimme beim ersten Start selbst; eine selbst entworfene Vorlage (z. B. vom Mac) kann übernommen werden
