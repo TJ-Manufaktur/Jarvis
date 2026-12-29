@@ -1,5 +1,10 @@
 # Änderungen
 
+## 1.18.2
+- Lokale Jarvis-Stimme: „Einrichten“ erkennt die Grafikkarte und wählt die passende PyTorch-Version (GTX 10xx und ältere: CUDA 12.6, RTX 20xx bis RTX 50xx: CUDA 13 bzw. 12.8) und zeigt vorher an, was erkannt wurde
+- Rechengenauigkeit passend zur Karte (ältere Karten rechnen in voller Genauigkeit, weil das dort schneller ist)
+- Erneutes Einrichten ersetzt eine unpassende PyTorch-Version, die geladenen Sprachmodelle bleiben
+
 ## 1.18.1
 - Lokale Jarvis-Stimme: Modell wählbar – „Beste Qualität (1.7B)“ oder „Schneller (0.6B)“ gegen Pausen zwischen den Sätzen; das kleinere Modell wird beim ersten Mal automatisch geladen
 - „Zustand“ zeigt, wie lange die Grafikkarte für einen Satz rechnet und wie lang er gesprochen ist
