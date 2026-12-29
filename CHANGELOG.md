@@ -1,5 +1,10 @@
 # Änderungen
 
+## 1.20.0
+- Kern-Umbau: Mit Freigabe (Einstellungen → System → „Jarvis darf seinen eigenen Quellcode ändern“) baut Jarvis auf Wunsch seinen eigenen Programmcode um – nur auf diesem PC, nichts geht auf GitHub
+- Jede Änderung muss den kompletten Selbsttest bestehen, dann startet Jarvis mit dem neuen Kern neu; startet er zweimal nicht sauber, schaltet Jarvis ihn selbst ab
+- „Original wiederherstellen“ schaltet alle eigenen Änderungen jederzeit ab; Updater, Wächter und Sicherung bleiben geschützt
+
 ## 1.19.0
 - Coding-Modell (Einstellungen → KI): Programmier-Fragen beantwortet ein eigenes Modell – z. B. Claude über dein Abo (Claude Code) oder Gemini über die Antigravity CLI – alles andere das normale Modell. Kurze Nachfragen bleiben dabei, auch Skills baut Jarvis damit
 - Bei Limit automatisch wechseln: Ist z. B. das kostenlose Gemini-Kontingent aufgebraucht, antwortet Jarvis automatisch über Claude-Abo, ChatGPT-Abo oder Ollama – bis das Limit wieder frei ist. Mit lokaler KI ist das nicht nötig

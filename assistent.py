@@ -28,7 +28,7 @@ import customtkinter as ctk
 from tkinter import filedialog, messagebox
 
 APP_NAME = "Jarvis"
-APP_VERSION = "1.19.0"
+APP_VERSION = "1.20.0"
 
 if __name__ == "__main__" and "--waechter" not in sys.argv:
     # Kern-Umbau (kern.py): eigene, lokal geaenderte Fassung des Programms laden, falls freigegeben und aktiv
