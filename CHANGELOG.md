@@ -1,5 +1,10 @@
 # Änderungen
 
+## 1.17.1
+- KI auf dem Mac / Ollama: Jarvis nutzt jetzt Ollamas eigene Schnittstelle. Dadurch bekommt das Modell genug Platz für Anweisung und Werkzeuge (vorher konnte z. B. „Programm starten“ abgeschnitten werden), denkt nicht mehr lange nach und bleibt eine Stunde geladen
+- Schnellere Antworten, weil Jarvis' Anweisung zwischengespeichert werden kann
+- Verständliche Meldung, wenn ein Ollama-Modell nicht geladen ist oder einen Tippfehler hat
+
 ## 1.17.0
 - KI auf dem Mac: Ollama rechnet auf einem Mac im Heimnetz, Jarvis baut die verschlüsselte Verbindung selbst auf (Einstellungen → KI)
 - Fällt der Mac aus, übernimmt automatisch das beste installierte Ollama-Modell auf diesem PC – und danach wieder der Mac
