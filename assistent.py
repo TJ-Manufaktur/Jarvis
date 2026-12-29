@@ -30,10 +30,23 @@ from tkinter import filedialog, messagebox
 APP_NAME = "Jarvis"
 APP_VERSION = "1.19.0"
 
+if __name__ == "__main__" and "--waechter" not in sys.argv:
+    # Kern-Umbau (kern.py): eigene, lokal geaenderte Fassung des Programms laden, falls freigegeben und aktiv
+    try:
+        import kern as _kern
+
+        if "--kern-test" in sys.argv:
+            os.environ["JARVIS_KERN_PFAD"] = sys.argv[sys.argv.index("--kern-test") + 1]
+        _kern.umleiten(APP_VERSION, hauptmodul_globals=globals())
+    except SystemExit:
+        raise
+    except Exception:
+        traceback.print_exc()
+
 
 def ressource(name):
     """Dateien, die mit dem Programm ausgeliefert werden (auch in der installierten .exe)."""
-    basis = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    basis = getattr(sys, "_MEIPASS", None) or os.environ.get("JARVIS_ORIGINAL") or os.path.dirname(os.path.abspath(__file__))
     return os.path.join(basis, name)
 
 
@@ -150,6 +163,7 @@ DEFAULT_CONFIG = {
     "handy_benachrichtigung": "",  # Home-Assistant-Dienst fuers Handy, z. B. mobile_app_pixel_7 (pro Profil)
     "einrichtung_fertig": False,   # Ersteinrichtung beim ersten Start
     "beta_updates": False,       # auch Testversionen (Beta) installieren
+    "kern_umbau": False,         # Jarvis darf seinen eigenen Quellcode aendern (kern.py, nur auf diesem PC)
     "update_pause_bis": "",      # nach "zurueck zu frueherer Version": automatische Updates erst ueber dieser Version
     "zuhoer_sekunden": 7,        # so lange wartet er nach seiner Antwort, ob du etwas sagst
     "zuhoer_ton": False,         # leiser Ton, wenn er weiter zuhoert
@@ -1607,6 +1621,16 @@ TOOLS = [
             "aktion": {"type": "string", "enum": ["auflisten", "einschalten", "ausschalten", "fenster"]},
             "skill": {"type": "string"}}, "required": ["aktion"]}}},
     {"type": "function", "function": {
+        "name": "kern_umbauen",
+        "description": "Baut deinen EIGENEN Programmcode (Kern) um - nur auf diesem PC, nie auf GitHub. Nur nutzen, wenn der "
+                       "Nutzer ausdruecklich will, dass du dich im Kern/Quellcode aenderst (fuer neue Faehigkeiten ohne "
+                       "Kern-Aenderung lieber jarvis_erweitern). aktion 'umbauen' (mit genauem auftrag), 'status' oder "
+                       "'zuruecksetzen' (alle eigenen Kern-Aenderungen abschalten, Original laeuft wieder).",
+        "parameters": {"type": "object", "properties": {
+            "aktion": {"type": "string", "enum": ["umbauen", "status", "zuruecksetzen"]},
+            "auftrag": {"type": "string", "description": "Was genau sich am Programm aendern soll, mit allen Details"}},
+            "required": ["aktion"]}}},
+    {"type": "function", "function": {
         "name": "jarvis_neustarten",
         "description": "Startet Jarvis (dich selbst) neu. Nur auf ausdruecklichen Wunsch des Nutzers.",
         "parameters": {"type": "object", "properties": {"grund": {"type": "string"}}}}},
@@ -1932,6 +1956,8 @@ class Assistent:
             return self.ui.ausbau_starten(args.get("auftrag", ""), args.get("skill"))
         if name == "skills_verwalten":
             return self.ui.skills_befehl(args.get("aktion", "auflisten"), args.get("skill", ""))
+        if name == "kern_umbauen":
+            return self.ui.kern_befehl(args.get("aktion", "status"), args.get("auftrag", ""))
         try:
             import skills
 
@@ -3475,6 +3501,16 @@ class App(ctk.CTk):
         self.lern_laeuft = threading.Lock()
         global ERSATZSTIMME_HINWEIS
         ERSATZSTIMME_HINWEIS = self.status
+        try:
+            import kern
+
+            hinweis = kern.hinweis_abholen(APP_VERSION)
+            if hinweis:
+                self.after(3000, lambda: self.schreiben("Jarvis", hinweis))
+            if kern.ist_aktiv(APP_VERSION):
+                self.after(45000, lambda: kern.start_ok(APP_VERSION))   # 45 s stabil -> Start zaehlt als gelungen
+        except Exception:
+            traceback.print_exc()
         if str(load_config().get("stimme", "")).startswith("qwen:"):
             import qwen_stimme
 
@@ -3797,6 +3833,64 @@ class App(ctk.CTk):
                 lambda: lively.hud_aktualisieren(ressource("wallpaper"))), daemon=True).start()
 
     # --- Selbst-Ausbau: lokale Skills
+    def kern_befehl(self, aktion, auftrag=""):
+        """Werkzeug kern_umbauen (Arbeits-Thread). Nur mit Freigabe in den Einstellungen (kern_umbau)."""
+        import kern
+
+        cfg = load_config()
+        if aktion == "status":
+            dateien = kern.geaenderte_dateien(APP_VERSION)
+            return ("Eigene Kern-Aenderungen aktiv: " + ", ".join(dateien)) if dateien else "Es laeuft der Original-Kern."
+        if aktion == "zuruecksetzen":
+            if not kern.geaenderte_dateien(APP_VERSION):
+                return "Es gibt keine eigenen Kern-Aenderungen - das Original laeuft schon."
+            kern.zuruecksetzen(APP_VERSION)
+            self.im_ui(lambda: self.after(4000, self.neustarten))
+            return "Alle eigenen Kern-Aenderungen sind abgeschaltet. Sag dem Nutzer, dass du gleich mit dem Original neu startest."
+        if not cfg.get("kern_umbau"):
+            return ("Kern-Umbau ist nicht freigegeben. Sag dem Nutzer: Einstellungen, Reiter System, 'Jarvis darf seinen "
+                    "eigenen Quellcode aendern' einschalten.")
+        if getattr(sys, "frozen", False) is False and not os.environ.get("JARVIS_KERN_ENTWICKLUNG"):
+            return "Kern-Umbau geht nur in der installierten Version."
+        auftrag = (auftrag or "").strip()
+        if len(auftrag) < 12:
+            return "Der Auftrag ist zu ungenau. Frag den Nutzer, was genau sich am Programm aendern soll."
+        if self.ausbau_laeuft:
+            return "Es laeuft schon ein Umbau. Sag dem Nutzer, dass er warten soll."
+        self.ausbau_laeuft = True
+        threading.Thread(target=self._kern_arbeiten, args=(auftrag,), daemon=True).start()
+        return ("Der Kern-Umbau laeuft im Hintergrund (planen, aendern, kompletter Selbsttest - meist 5 bis 15 Minuten). "
+                "Sag dem Nutzer kurz, dass du dich meldest und danach neu startest; er kann dich solange normal nutzen.")
+
+    def _kern_arbeiten(self, auftrag):
+        import kern
+        import modellwahl
+
+        cfg = load_config()
+        if modellwahl.gilt(cfg):
+            cfg = modellwahl.coding_cfg(cfg)      # Programmieren -> Coding-Modell
+
+        def ki(nachrichten):
+            return self.assistent.api(cfg, nachrichten, werkzeuge=False, lang=True).get("content") or ""
+
+        try:
+            ok, text = kern.umbauen(ki, APP_VERSION, auftrag, self._ausbau_status)
+        except Exception as e:
+            ok, text = False, f"Kern-Umbau abgebrochen: {e}"
+            traceback.print_exc()
+        finally:
+            self.ausbau_laeuft = False
+        kern.protokoll(APP_VERSION, ("OK: " if ok else "NICHT UMGEBAUT: ") + text[:600])
+        if ok:
+            meldung = f"Kern umgebaut: {text} Der Selbsttest ist bestanden. Ich starte jetzt neu."
+            self.im_ui(lambda: self.schreiben("Jarvis", meldung))
+            self._ansage("Umbau fertig, Selbsttest bestanden. Ich starte neu.")
+            self.im_ui(lambda: self.after(8000, self.neustarten))
+        else:
+            self.im_ui(lambda: self.schreiben("Jarvis", text))
+            self._ansage("Der Kern-Umbau hat nicht geklappt. Details stehen im Fenster.")
+        self.im_ui(lambda: self.status(""))
+
     def ausbau_starten(self, auftrag, skill=None):
         """Vom KI-Werkzeug aufgerufen (Arbeits-Thread). Baut im Hintergrund einen Skill mit der eingestellten KI."""
         import skills
@@ -6276,6 +6370,7 @@ class EinstellungsFenster(ctk.CTkToplevel):
         self.zugang_bereich(rahmen)
 
         self.system_extras(rahmen)
+        self.kern_bereich(rahmen, cfg)
         ctk.CTkLabel(rahmen, text="Skills", font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=8, pady=(16, 0))
         ctk.CTkButton(rahmen, text="Skills - selbst gelernte Faehigkeiten (an/aus, loeschen)",
                       command=master.skills_zeigen).pack(anchor="w", padx=8, pady=(14, 0))
@@ -7078,6 +7173,8 @@ class EinstellungsFenster(ctk.CTkToplevel):
         cfg["im_hintergrund_starten"] = bool(self.hintergrund_var.get())
         cfg["auto_update"] = bool(self.update_var.get())
         cfg["beta_updates"] = bool(self.beta_var.get())
+        if hasattr(self, "kern_var"):
+            cfg["kern_umbau"] = bool(self.kern_var.get())
         try:
             cfg["sprechpause"] = max(0.6, min(4.0, float(str(cfg.get("sprechpause", 1.4)).replace(",", "."))))
         except ValueError:
@@ -7327,6 +7424,57 @@ class EinstellungsFenster(ctk.CTkToplevel):
                 self.klang_modus_var.set("Detailliert")      # die Feinheiten der Voreinstellung zeigen
                 self._klang_modus("Detailliert", umrechnen=False)
         self._klang_laedt = False
+
+    def kern_bereich(self, rahmen, cfg):
+        """Freigabe: Jarvis darf seinen eigenen Quellcode aendern (nur auf diesem PC)."""
+        import kern
+
+        ctk.CTkLabel(rahmen, text="Eigener Quellcode (Kern-Umbau)", font=("Segoe UI", 15, "bold"), anchor="w"
+                     ).pack(fill="x", padx=8, pady=(16, 0))
+        ctk.CTkLabel(rahmen, text="Mit dieser Freigabe darf Jarvis auf deinen Wunsch seinen eigenen Programmcode aendern "
+                                  "(z. B. 'Bau dich so um, dass ...'). Die KI schreibt die Aenderung, der komplette Selbsttest "
+                                  "muss bestehen, dann startet Jarvis mit dem neuen Kern neu. Nur auf diesem PC - nichts geht "
+                                  "auf GitHub oder an andere. Startet der neue Kern nicht sauber, schaltet Jarvis ihn selbst "
+                                  "ab. Nach einem offiziellen Update laeuft wieder das Original.", text_color="gray",
+                     anchor="w", justify="left", wraplength=480).pack(fill="x", padx=8)
+        self.kern_var = ctk.BooleanVar(value=bool(cfg.get("kern_umbau")))
+
+        def umschalten():
+            if self.kern_var.get() and not messagebox.askyesno(
+                    APP_NAME, "Jarvis darf damit seinen eigenen Quellcode aendern und sich danach selbst neu starten - "
+                    "ohne dich vorher jede Aenderung bestaetigen zu lassen (nur der Selbsttest muss bestehen).\n\n"
+                    "Geschuetzt bleiben Updater, Waechter, Sicherung und der Umbau selbst. Ueber 'Original "
+                    "wiederherstellen' kommst du jederzeit zurueck.\n\nFreigeben?", parent=self):
+                self.kern_var.set(False)
+
+        ctk.CTkCheckBox(rahmen, text="Jarvis darf seinen eigenen Quellcode aendern", variable=self.kern_var,
+                        command=umschalten).pack(anchor="w", padx=8, pady=(6, 0))
+        dateien = kern.geaenderte_dateien(APP_VERSION)
+        zustand = ctk.CTkLabel(rahmen, text=("Aktiv geaendert: " + ", ".join(dateien)) if dateien
+                               else "Es laeuft der Original-Kern.", anchor="w", justify="left", wraplength=480)
+        zustand.pack(fill="x", padx=8, pady=(4, 0))
+        zeile = ctk.CTkFrame(rahmen, fg_color="transparent")
+        zeile.pack(fill="x", padx=8, pady=(6, 0))
+
+        def original():
+            if not kern.geaenderte_dateien(APP_VERSION):
+                zustand.configure(text="Es laeuft schon der Original-Kern.")
+                return
+            if messagebox.askyesno(APP_NAME, "Alle eigenen Kern-Aenderungen abschalten und mit dem Original neu starten?\n"
+                                   "(Die geaenderten Dateien bleiben als Sicherung im Ordner.)", parent=self):
+                kern.zuruecksetzen(APP_VERSION)
+                self.destroy()
+                self.master.neustarten()
+
+        def ordner_oeffnen():
+            try:
+                os.startfile(str(kern.basis(APP_VERSION)))
+            except Exception as e:
+                messagebox.showerror(APP_NAME, str(e), parent=self)
+
+        ctk.CTkButton(zeile, text="Original wiederherstellen", width=180, fg_color="#5a1f1f", hover_color="#7a2a2a",
+                      command=original).pack(side="left")
+        ctk.CTkButton(zeile, text="Ordner und Verlauf", width=150, command=ordner_oeffnen).pack(side="left", padx=6)
 
     def qwen_bereich(self, rahmen, cfg):
         """Lokale Jarvis-Stimme (Beta): Einrichten, Vorlage, Zustand."""
@@ -9155,6 +9303,19 @@ def selbsttest():
 
     pruefe("Modellwahl: Coding-Modell und Ausweichen bei Limit", modellwahl_pruefen)
 
+    def kern_pruefen():
+        import kern
+        import kern_test
+
+        assert kern_test.pruefen()
+        assert "kern_umbauen" in KERN_WERKZEUGE and "kern_umbauen" not in BOX_WERKZEUGE and not DEFAULT_CONFIG["kern_umbau"]
+        assert {"kern.py", "updater.py", "waechter.py"} <= kern.GESCHUETZT
+        if getattr(sys, "frozen", False):          # die .exe bringt ihre eigenen Quellen mit
+            assert (kern.quelle_ordner() / "assistent.py").exists() and (kern.quelle_ordner() / "CLAUDE.md").exists()
+        return "Ersetzungen, Schutz, Laden, Absturzschutz, Zuruecksetzen (simuliert)"
+
+    pruefe("Kern-Umbau (eigener Quellcode)", kern_pruefen)
+
     def ollama_weg_pruefen():
         import lokale_ki_test
 
@@ -9594,6 +9755,13 @@ if __name__ == "__main__":
         sys.exit(0)
     if "--selftest" in sys.argv:
         sys.exit(0 if selbsttest() else 1)
+    if "--kern-test" in sys.argv:          # Selbsttest eines Kern-Entwurfs (kern.py), Ergebnis in eine Datei
+        i = sys.argv.index("--kern-test")
+        ok = selbsttest()
+        bericht = Path(tempfile.gettempdir()) / "jarvis_selftest.txt"
+        if len(sys.argv) > i + 2 and bericht.exists():
+            Path(sys.argv[i + 2]).write_text(bericht.read_text(encoding="utf-8"), encoding="utf-8")
+        sys.exit(0 if ok else 1)
     if "--skilltest" in sys.argv:
         import skills
 

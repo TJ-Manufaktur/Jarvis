@@ -50,10 +50,10 @@ BEREICHE = {
         r"nachricht|schlagzeile|tagesschau|\bnews\b|neuigkeit|was gibt.?s neues|briefing|guten morgen"),
     "jarvis": (
         {"humor_einstellen", "persoenlichkeit_einstellen", "vergessen", "nicht_stoeren", "routinen", "dolmetscher",
-         "jarvis_aktualisieren", "jarvis_erweitern", "skills_verwalten", "jarvis_neustarten"},
+         "jarvis_aktualisieren", "jarvis_erweitern", "skills_verwalten", "jarvis_neustarten", "kern_umbauen"},
         r"humor|ernst|charakter|persoenlichkeit|ehrlich|gespraechig|prozent|\bsei\b|vergiss|vergess|stoer|ruhe\b|routine|"
         r"dolmetsch|uebersetz|update|aktualisier|version|\blern|bring dir|beibring|faehigkeit|skill|erweiter|neu ?start|"
-        r"starte? dich"),
+        r"starte? dich|quellcode|\bkern\b|bau dich|umbau|programmcode|deinen code"),
 }
 
 

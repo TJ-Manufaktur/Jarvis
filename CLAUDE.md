@@ -52,6 +52,11 @@ Persönlicher KI-Desktop-Assistent für Windows (nur privater Gebrauch). Sprache
   oder Antigravity CLI `agy -p` (`antigravity_anfrage`, nur Text, ohne Werkzeuge); Fehler -> normales Modell) und Ausweichen
   bei Limit (`LimitFehler`, 429/503/Quota -> `ausweich_anbieter` bis zum Zuruecksetzen, nie bei Ollama). Ausweichen sitzt in
   `Assistent.api` (eigentlicher Aufruf `_api`). `modellwahl_test.py`.
+- `kern.py` – Kern-Umbau (nur mit Freigabe `kern_umbau`, nur lokal, nie GitHub): Werkzeug `kern_umbauen` -> KI plant, liefert
+  exakte Ersetzungen (alt -> neu), Entwurf in `%LOCALAPPDATA%\Jarvis\kern\<Version>\entwurf`, Syntax + kompletter Selbsttest
+  im eigenen Prozess (`--kern-test`), dann aktiv + Neustart. Laden per Finder vor den eingebauten Modulen (`umleiten`, ganz
+  oben in assistent.py), Quellen der Version in `kern_quelle/` der .exe. Zwei missglueckte Starts -> Original. Geschuetzt:
+  `GESCHUETZT` (kern, updater, waechter, sichern). Gilt nur fuer die Version, fuer die er gebaut wurde. `kern_test.py`.
 - `kochen.py` – Kochmodus (`Kochsitzung`, lokale Befehle weiter/zurueck/Zutaten/Timer), gestartet ueber Werkzeug `kochmodus`.
 - `pakete.py` – Paketstand aus Versandmails (IMAP nur lesen, App-Passwort per DPAPI in `postfach_zugang.json`, pro Profil
   eine Liste von bis zu 6 Postfaechern, `zugaenge_laden`/`alle_lesen`; alte Einzel-Eintraege werden weiter gelesen).
