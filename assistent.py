@@ -804,9 +804,14 @@ def kuerzen(text, limit=MAX_TEXT):
 
 
 def screenshot_base64(max_breite=1600):
-    from PIL import ImageGrab
+    try:
+        import bildaufnahme  # GDI, bei schwarzem Monitor (Vollbild/DirectX) zusaetzlich Desktop Duplication
 
-    bild = ImageGrab.grab(all_screens=True)
+        bild = bildaufnahme.aufnehmen()
+    except Exception:
+        from PIL import ImageGrab
+
+        bild = ImageGrab.grab(all_screens=True)
     if bild.width > max_breite:
         hoehe = int(bild.height * max_breite / bild.width)
         bild = bild.resize((max_breite, hoehe))
@@ -819,6 +824,19 @@ def screenshot_base64(max_breite=1600):
     puffer = io.BytesIO()
     bild.convert("RGB").save(puffer, format="JPEG", quality=80)
     return base64.b64encode(puffer.getvalue()).decode("ascii")
+
+
+def aufnahme_hinweis():
+    """Hinweis zur letzten Bildschirmaufnahme fuer die KI (z. B. Monitor schwarz, weil geschuetzt)."""
+    try:
+        import bildaufnahme
+
+        if bildaufnahme.HINWEIS:
+            return ("\n\n[Hinweis zur Aufnahme, nicht vom Nutzer] " + bildaufnahme.HINWEIS
+                    + " Sag das dem Nutzer kurz, statt nur 'schwarzer Bildschirm' zu melden.")
+    except Exception:
+        pass
+    return ""
 
 
 def datei_lesen(pfad):
@@ -2175,6 +2193,7 @@ class Assistent:
         if anhang:
             inhalt_text += "\n\n[Angehaengte Datei]\n" + anhang
         if bild_b64:
+            inhalt_text += aufnahme_hinweis()
             inhalt = [
                 {"type": "text", "text": inhalt_text},
                 {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{bild_b64}"}},
@@ -2229,7 +2248,8 @@ class Assistent:
                 s_info = bedienen.LETZTER_SCREENSHOT
                 self.verlauf.append({"role": "user", "content": [
                     {"type": "text", "text": f"Hier ist der aktuelle Screenshot ({s_info['bild_b']}x{s_info['bild_h']} Pixel). "
-                                             "Fuer maus-Aktionen x/y in diesen Bildkoordinaten angeben."},
+                                             "Fuer maus-Aktionen x/y in diesen Bildkoordinaten angeben."
+                                             + aufnahme_hinweis()},
                     {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{bild}"}},
                 ]})
         return "Ich habe zu viele Schritte gebraucht und abgebrochen. Formuliere die Frage bitte genauer."
@@ -8482,6 +8502,38 @@ def selbsttest():
         return "Ollama ueber /api/chat: Kontext, Nachdenken aus, Werkzeug-Aufrufe (simuliert)"
 
     pruefe("Lokale KI: Ollama-Schnittstelle", ollama_weg_pruefen)
+
+    def aufnahme_pruefen():
+        from PIL import Image
+
+        import bildaufnahme
+
+        assert bildaufnahme.ist_schwarz(Image.new("RGB", (800, 600)))
+        hell = Image.new("RGB", (800, 600))
+        hell.paste((200, 30, 30), (100, 100, 300, 200))
+        assert not bildaufnahme.ist_schwarz(hell)
+        # zwei Monitore, rechter schwarz (Vollbild-Spiel) -> per DXGI ersetzt
+        rechtecke = [(-800, 0, 0, 600), (0, 0, 800, 600)]
+        gesamt = Image.new("RGB", (1600, 600))
+        gesamt.paste(hell, (0, 0))
+        spiel = Image.new("RGB", (800, 600), (10, 160, 40))
+        neu = bildaufnahme.zusammensetzen(gesamt, rechtecke, [rechtecke[1]],
+                                          [(-800, 0, hell, False), (0, 0, spiel, False)])
+        assert neu.getpixel((1200, 300)) == (10, 160, 40) and bildaufnahme.HINWEIS == ""
+        # bleibt schwarz und ist geschuetzt -> Hinweis fuer die KI, kein Umgehen
+        gesamt = Image.new("RGB", (1600, 600))
+        bildaufnahme.zusammensetzen(gesamt, rechtecke, [rechtecke[1]], [(0, 0, Image.new("RGB", (800, 600)), True)])
+        assert "Monitor 2" in bildaufnahme.HINWEIS and "Kopierschutz" in bildaufnahme.HINWEIS
+        assert "Hinweis zur Aufnahme" in aufnahme_hinweis()
+        bildaufnahme.zusammensetzen(Image.new("RGB", (800, 600)), [(0, 0, 800, 600)], [(0, 0, 800, 600)], [])
+        assert bildaufnahme.HINWEIS.startswith("Der Bildschirm ist auf der Aufnahme schwarz")
+        bildaufnahme.HINWEIS = ""
+        if sys.platform == "win32":
+            teile = bildaufnahme.dxgi_aufnahme()  # darf auf dem Bau-Rechner leer sein, aber nie abstuerzen
+            assert all(t[2].width > 0 for t in teile)
+            bildaufnahme.aufnehmen()
+
+    pruefe("Bildschirmaufnahme: Vollbild per DirectX, geschuetzte Inhalte", aufnahme_pruefen)
 
     def mac_ki_pruefen():
         import types

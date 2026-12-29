@@ -36,6 +36,9 @@ Persönlicher KI-Desktop-Assistent für Windows (nur privater Gebrauch). Sprache
 - `lokale_ki.py` – Hilfen fuer Ollama: Nachrichten nach/von `/api/chat` (`_nach_ollama`/`_von_ollama`), `kontext_laenge`
   (>= 16k, Jarvis braucht ~9k Token), Modell-Vorschlaege, Laden. `ollama_senden` in `assistent.py` schickt alle
   Ollama-Anfragen (auch ueber den Mac-Tunnel) an `/api/chat` mit `think`, `num_ctx`, `keep_alive`. `lokale_ki_test.py`.
+- `bildaufnahme.py` – Bildschirmfoto: GDI (PIL), ist ein Monitor schwarz (Vollbild/DirectX), zusaetzlich Desktop
+  Duplication (DXGI per ctypes, DPI nur pro Thread). Geschuetzte Inhalte (DRM, Aufnahmeschutz) nie umgehen, nur `HINWEIS`
+  an die KI (`aufnahme_hinweis`).
 - `kochen.py` – Kochmodus (`Kochsitzung`, lokale Befehle weiter/zurueck/Zutaten/Timer), gestartet ueber Werkzeug `kochmodus`.
 - `pakete.py` – Paketstand aus Versandmails (IMAP nur lesen, App-Passwort per DPAPI in `postfach_zugang.json`, pro Profil
   eine Liste von bis zu 6 Postfaechern, `zugaenge_laden`/`alle_lesen`; alte Einzel-Eintraege werden weiter gelesen).
