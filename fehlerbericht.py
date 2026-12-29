@@ -15,7 +15,7 @@ from pathlib import Path
 
 GEHEIM = re.compile(r"key|token|passw|secret|pin|code|salz|hash|client_id|zugang|cookie|auth", re.I)
 PERSOENLICH = {"anrede", "charakter", "eigene_persoenlichkeit", "wetter_ort", "ha_person", "routinen", "radio_favoriten",
-               "radio_letzter", "ha_url", "eigenes_wort", "twitch_befehl", "name", "bundesland", "kanal", "twitch_kanal"}
+               "radio_letzter", "ha_url", "eigenes_wort", "twitch_befehl", "name", "bundesland", "kanal", "twitch_kanal", "mac_adresse"}
 # Zeichenfolgen, die im Protokoll wie Geheimnisse aussehen (lange Tokens, Bearer, E-Mail-Adressen)
 MUSTER = [
     (re.compile(r"(?i)\bbearer\s+[^\s\"',;]+"), "Bearer [entfernt]"),

@@ -17,7 +17,7 @@ FORMAT = "jarvis-sicherung-1"
 DATEN = ["erinnerungen.json", "listen.json", "ablage.json", "profile.json"]
 MUSTER = [r"gedaechtnis_[\w-]+\.json", r"listen[\w-]*\.json"]
 NIE = {"spotify_token.json", "chatgpt_token.json", "zugangscode.txt", "kalender_zugang.json", "kalender_google_token.json",
-       "google_client.json", "twitch_token.json", "postfach_zugang.json", "boxen.json"}
+       "google_client.json", "twitch_token.json", "postfach_zugang.json", "boxen.json", "mac_schluessel"}
 GEHEIM = re.compile(r"key|token|passw|secret|client_id|pin_hash|pin_salz|cookie", re.I)
 
 

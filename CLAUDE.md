@@ -66,6 +66,9 @@ Persönlicher KI-Desktop-Assistent für Windows (nur privater Gebrauch). Sprache
 - `chatgpt_abo.py` – KI-Anbieter „ChatGPT über das Plus/Pro-Abo“ über OpenAIs offizielles „Sign in with ChatGPT“ (Responses API, stream=true, store=false); `chatgpt_test.py` simuliert Anmeldung und API. Hintergrund-Nutzung nur mit Zustimmung (`chatgpt_hintergrund`).
 - `werkzeugwahl.py` – Ollama bekommt nur passende Werkzeuge (Bereiche per Stichwort, `werkzeuge_nachladen` holt den Rest).
   Neue Werkzeuge dort einem Bereich zuordnen (der Test prueft das). Aus: `lokal_werkzeuge_sparen`. `werkzeugwahl_test.py`.
+- `entfernte_ki.py` – Ollama auf dem Mac im Heimnetz über einen eigenen SSH-Tunnel (`Verbindung`, Hintergrund-Thread), Reserve ist
+  das beste installierte Modell auf diesem PC (`reserve_modell`). Schlüssel `mac_schluessel` darf auf dem Mac nur Port 11434
+  weiterleiten. Einstellungen `mac_aktiv`, `mac_adresse`, `mac_modell`. `entfernte_ki_test.py` simuliert Tunnel und Ollama.
 - `bedienen.py` – PC bedienen ohne Adminrechte: Fenster anordnen (Monitore, andocken), Maus/Tastatur per SendInput,
   Bedienelemente per UI Automation (`uiautomation`, optional), PowerShell-Befehle, Dateien (Loeschen in den Papierkorb).
   Notbremse `BEDIEN_STOPP` (Esc, Stopp, Maus in der linken oberen Ecke). Ausfuehrung in `Assistent.bedienen`.

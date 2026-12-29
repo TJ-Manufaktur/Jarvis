@@ -71,6 +71,9 @@ def ins_internet(cfg):
     if anbieter:
         zeilen.append(f"Deine Fragen und der Gespraechsverlauf gehen an die KI ({anbieter}). Lokale Befehle (Timer, "
                       "Rechnen, Radio, Listen ...) nicht.")
+    elif cfg.get("mac_aktiv") and cfg.get("mac_adresse"):
+        zeilen.append("Die KI laeuft auf deinem Mac im Heimnetz (Ollama, ueber SSH verschluesselt) - Fragen gehen dorthin, "
+                      "nicht ins Internet. Ist der Mac aus, rechnet dieser PC.")
     else:
         zeilen.append("Die KI laeuft lokal (Ollama) - Fragen verlassen den PC nicht.")
     stufe = cfg.get("stt_stufe", "google")
