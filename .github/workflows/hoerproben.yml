@@ -1,0 +1,29 @@
+# Nur fuer Hoerproben (Zweig "hoerproben", wird danach geloescht). Erzeugt Rohaufnahmen der Microsoft-Stimme Brian.
+name: Hoerproben
+on:
+  push:
+    branches: [hoerproben]
+permissions:
+  contents: write
+jobs:
+  proben:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install edge-tts
+      - run: |
+          mkdir -p proben
+          python - <<'P'
+          import asyncio, edge_tts
+          text = ("Guten Abend, Sir. Alle Systeme sind online. Ich habe die Wettervorhersage geprüft: Morgen wird es "
+                  "sonnig, bei vierzehn Grad. Die Werkstatt ist vorbereitet, und der Anzug ist zu achtundneunzig Prozent "
+                  "geladen. Soll ich die Musik starten?")
+          async def m():
+              for name, rate, pitch in (("normal", "+0%", "+0Hz"), ("ruhig", "-4%", "-3Hz")):
+                  await edge_tts.Communicate(text, "en-US-BrianMultilingualNeural", rate=rate, pitch=pitch).save(f"proben/Brian_{name}.mp3")
+          asyncio.run(m())
+          P
+          ls -la proben
+      - run: |
+          git config user.name "hoerproben"; git config user.email "hoerproben@users.noreply.github.com"
+          git add proben && git commit -m "Hoerproben" && git push
