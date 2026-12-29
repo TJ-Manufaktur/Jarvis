@@ -95,13 +95,52 @@ def marken_schaetzen(teil, laenge_ms):
 
 # ================================================================ Microsoft-Stimme (edge-tts)
 
-def edge_teil(text, cfg):
-    """Ein Teil -> (mp3-Pfad, Wortgrenzen [(offset, dauer, wort)])."""
+def _wert(text, einheit, standard, grenze):
+    """'10 %', '10', '+10.0%', '−5%' -> '+10%' (Format, das edge-tts verlangt; sonst ValueError 'Invalid rate')."""
+    m = re.fullmatch(r"\s*([+\-\u2212]?)\s*(\d+(?:[.,]\d+)?)\s*(?:%|hz)?\s*", str(text or ""), re.I)
+    if not m:
+        return standard
+    zahl = round(float(m.group(2).replace(",", ".")))
+    if m.group(1) in ("-", "\u2212"):
+        zahl = -zahl
+    zahl = max(-grenze, min(grenze, zahl))
+    return f"{zahl:+d}{einheit}"
+
+
+def tempo_wert(text):
+    return _wert(text, "%", "+0%", 100)
+
+
+def hoehe_wert(text):
+    return _wert(text, "Hz", "+0Hz", 100)
+
+
+def fuer_edge(text):
+    """Zeichen, an denen edge-tts scheitern kann ('&' wird zu XML-Entitaeten und kann das Aufteilen sprengen)."""
+    text = (text or "").replace("&", " und ")
+    return re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", " ", text)
+
+
+def edge_teil(text, cfg, versuche=2):
+    """Ein Teil -> (mp3-Pfad, Wortgrenzen [(offset, dauer, wort)]). Kurze Netzaussetzer: einmal neu versuchen."""
+    for versuch in range(versuche):
+        try:
+            return _edge_teil(text, cfg)
+        except (ValueError, TypeError):
+            raise
+        except Exception:
+            if versuch + 1 >= versuche:
+                raise
+            time.sleep(0.4)
+
+
+def _edge_teil(text, cfg):
     import edge_tts
 
+    text = fuer_edge(text)
     pfad = os.path.join(tempfile.gettempdir(), f"jarvis_teil_{time.time_ns()}_{threading.get_ident()}.mp3")
     stimme = cfg.get("stimme", "de-DE-FlorianMultilingualNeural")
-    optionen = dict(rate=cfg.get("stimmtempo", "+0%"), pitch=cfg.get("stimmhoehe", "+0Hz"))
+    optionen = dict(rate=tempo_wert(cfg.get("stimmtempo", "+0%")), pitch=hoehe_wert(cfg.get("stimmhoehe", "+0Hz")))
     try:
         kommunikation = edge_tts.Communicate(text, stimme, boundary="WordBoundary", **optionen)
     except TypeError:
@@ -118,3 +157,52 @@ def edge_teil(text, cfg):
 
     asyncio.run(holen())
     return pfad, roh
+
+
+# ================================================================ Windows-Ersatzstimme (ohne Internet)
+
+ERSATZ_SKRIPT = (
+    "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Speech; "
+    "$s=New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+    "$v=$s.GetInstalledVoices() | Where-Object { $_.Enabled -and $_.VoiceInfo.Culture.Name -like 'de*' } | Select-Object -First 1; "
+    "if ($v) { $s.SelectVoice($v.VoiceInfo.Name) }; "
+    "$s.Rate=[int]$env:JARVIS_ERSATZ_TEMPO; $s.SetOutputToDefaultAudioDevice(); $s.Speak($env:JARVIS_ERSATZ_TEXT)"
+)
+
+
+def ersatz_tempo(woerter_pro_minute):
+    """Sprechtempo (Woerter/Minute, 180 = normal) -> SAPI-Rate -10..10."""
+    try:
+        return max(-10, min(10, round((float(woerter_pro_minute) - 180) / 18)))
+    except (TypeError, ValueError):
+        return 0
+
+
+def ersatzstimme(text, woerter_pro_minute=180, stopp=None):
+    """Windows-Stimme in einem EIGENEN Prozess: kann nie das Programm einfrieren (pyttsx3/SAPI im Thread konnte
+    haengenbleiben), ist per stopp abbrechbar und hat ein Zeitlimit. Text nur per Umgebungsvariable."""
+    import subprocess
+
+    text = (text or "").strip()
+    if not text:
+        return True
+    umgebung = dict(os.environ, JARVIS_ERSATZ_TEXT=text[:4000], JARVIS_ERSATZ_TEMPO=str(ersatz_tempo(woerter_pro_minute)))
+    try:
+        p = subprocess.Popen(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
+                              ERSATZ_SKRIPT], env=umgebung, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             creationflags=0x08000000 if os.name == "nt" else 0)
+    except OSError:
+        return False
+    frist = time.time() + 20 + len(text) / 6          # grob: 6 Zeichen pro Sekunde plus Startzeit
+    try:
+        while p.poll() is None:
+            if (stopp is not None and stopp.is_set()) or time.time() > frist:
+                p.kill()
+                break
+            time.sleep(0.05)
+    finally:
+        try:
+            p.wait(timeout=2)
+        except Exception:
+            pass
+    return p.returncode == 0

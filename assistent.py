@@ -3016,28 +3016,15 @@ def vorlesen(text, cfg, hud=False):
         traceback.print_exc()
         if ERSATZSTIMME_HINWEIS:
             try:
-                ERSATZSTIMME_HINWEIS(f"Online-Stimme nicht erreichbar ({type(fehler).__name__}) - Windows-Ersatzstimme")
+                grund = f"{type(fehler).__name__}: {str(fehler)[:90]}" if str(fehler) else type(fehler).__name__
+                ERSATZSTIMME_HINWEIS(f"Online-Stimme nicht erreichbar ({grund}) - Windows-Ersatzstimme")
             except Exception:
                 pass
-        # Ersatz ohne Internet: Windows-Stimme, Text satzweise im Sprechtempo
-        import pyttsx3
+        # Ersatz ohne Internet: Windows-Stimme in einem eigenen Prozess (friert Jarvis nie ein, Esc/Stopp bricht ab)
+        if hud:
+            hud_setzen(zustand="spricht", antwort=text, marken=[], sprech_start=None, tempo_ms=62)
+        stimmmodul.ersatzstimme(text, cfg.get("sprechtempo", 180), SPRACH_STOPP)
 
-        engine = pyttsx3.init()
-        engine.setProperty("rate", int(cfg.get("sprechtempo", 180)))
-        for stimme in engine.getProperty("voices"):
-            if "de" in (stimme.id or "").lower() or "german" in (stimme.name or "").lower():
-                engine.setProperty("voice", stimme.id)
-                break
-        bisher = ""
-        for satz in re.split(r"(?<=[.!?])\s+", text):
-            if SPRACH_STOPP.is_set():
-                break
-            bisher = (bisher + " " + satz).strip()
-            if hud:
-                hud_setzen(zustand="spricht", antwort=bisher, marken=[], sprech_start=None, tempo_ms=62)
-            engine.say(satz)
-            engine.runAndWait()
-        engine.stop()
 
 def signalton():
     try:
@@ -4430,11 +4417,24 @@ class App(ctk.CTk):
         if self.beschaeftigt and versuche > 0:
             self.after(150, lambda: self._senden_wenn_frei(text, versuche - 1))
             return
+        if self.beschaeftigt:          # immer noch nicht frei: Text nicht verlieren
+            self.eingabe.delete(0, "end")
+            self.eingabe.insert(0, text)
+            return
         self.senden(text)
 
     # --- Aktionen
     def senden(self, text=None, bild=False):
         if self.beschaeftigt:
+            if text is None:   # getippt, waehrend Jarvis noch beschaeftigt ist
+                neu = self.eingabe.get().strip()
+                if neu and getattr(self, "spricht", False):
+                    SPRACH_STOPP.set()          # neue Frage unterbricht das Vorlesen
+                    self.eingabe.delete(0, "end")
+                    self.per_sprache = False
+                    self._senden_wenn_frei(neu)
+                elif neu:
+                    self.status("Moment, ich arbeite noch an der letzten Anfrage ... (Esc bricht ab)")
             return
         if text is None:
             self.per_sprache = False     # getippt -> danach nicht automatisch zuhoeren
@@ -5150,6 +5150,7 @@ class App(ctk.CTk):
                 self.status(f"Spreche ... ('{self.lauscher.bezeichnung}' oder Esc unterbricht)")
             else:
                 self.status("Spreche ... (Esc unterbricht)")
+            self.spricht = True
             try:
                 vorlesen(antwort, load_config(), hud=True)
             except Exception as e:
@@ -5157,6 +5158,8 @@ class App(ctk.CTk):
             finally:
                 if self.lauscher:
                     self.lauscher.sprechend.clear()
+                self.spricht = False
+                self.beschaeftigt = False   # auch wenn die Sprachausgabe scheitert: Eingabe wieder frei
         self.beschaeftigt = False
         if self.unterbrochen:
             self.nach_antwort = None  # "Hey Jarvis, stopp" bricht auch ein angekuendigtes Update/Neustart ab

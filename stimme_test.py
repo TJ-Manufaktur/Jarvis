@@ -25,6 +25,26 @@ def pruefen():
     dauer = len(pcm) / 4 / rate * 1000
     assert 470 <= vorne <= 490 and 1150 <= dauer <= 1220, (vorne, dauer)
     assert sm.stille_kuerzen(stille.tobytes(), rate, 2) == (b"", 0)
+    # Tempo/Hoehe aus Freitextfeldern immer im Format, das edge-tts verlangt (sonst ValueError 'Invalid rate')
+    assert [sm.tempo_wert(x) for x in ("+5%", "10", "10 %", "-5%", "\u22128%", "+7,6%", "abc", None, "300%")] == \
+        ["+5%", "+10%", "+10%", "-5%", "-8%", "+8%", "+0%", "+0%", "+100%"]
+    assert [sm.hoehe_wert(x) for x in ("-6Hz", "-6 hz", "6", "+0Hz", "tief")] == ["-6Hz", "-6Hz", "+6Hz", "+0Hz", "+0Hz"]
+    assert sm.fuer_edge("Tom & Jerry\x07") == "Tom  und  Jerry "
+    import edge_tts
+
+    for x in ("10", "-6 hz", "abc"):   # edge-tts nimmt die bereinigten Werte an
+        edge_tts.Communicate("Test", "de-DE-FlorianMultilingualNeural", rate=sm.tempo_wert(x), pitch=sm.hoehe_wert(x))
+    # Ersatzstimme laeuft in einem eigenen Prozess: Stopp und Zeitlimit greifen, nichts friert ein
+    assert sm.ersatz_tempo(180) == 0 and sm.ersatz_tempo(400) == 10 and sm.ersatz_tempo("x") == 0
+    import threading
+    import time
+
+    stopp = threading.Event()
+    stopp.set()
+    start = time.time()
+    sm.ersatzstimme("Das ist ein Test der Ersatzstimme. " * 5, 180, stopp)
+    assert time.time() - start < 5
+    assert sm.ersatzstimme("", 180) is True
     return True
 
 
