@@ -41,6 +41,9 @@ Persönlicher KI-Desktop-Assistent für Windows (nur privater Gebrauch). Sprache
   an die KI (`aufnahme_hinweis`).
 - `mauskalibrierung.py` – Maus kalibrieren: Testbild (kein echter Bildschirm) mit 9 Markierungen an die KI, lineare
   Korrektur je Achse pro Modell und Screenshot-Groesse (`maus_kalibrierung`), angewendet in `Assistent.bedienen` (maus).
+- `klang.py` – Klang der Stimme vor der Ausgabe (nur numpy): Equalizer einfach (3) / detailliert (10 Baender), Raum,
+  KI-Schimmer, Kompressor, Voreinstellungen (`VOREINSTELLUNGEN`, z. B. Film-KI), Pegelausgleich. Eine `Klangkette` pro
+  Antwort in `_satzweise_sprechen` (nur im durchgehenden `SprachStrom`), Einstellungen `klang_*`. Boxen unveraendert.
 - `kochen.py` – Kochmodus (`Kochsitzung`, lokale Befehle weiter/zurueck/Zutaten/Timer), gestartet ueber Werkzeug `kochmodus`.
 - `pakete.py` – Paketstand aus Versandmails (IMAP nur lesen, App-Passwort per DPAPI in `postfach_zugang.json`, pro Profil
   eine Liste von bis zu 6 Postfaechern, `zugaenge_laden`/`alle_lesen`; alte Einzel-Eintraege werden weiter gelesen).

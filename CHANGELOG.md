@@ -1,5 +1,10 @@
 # Änderungen
 
+## 1.17.4
+- Klang der Stimme (Einstellungen → Sprache): Equalizer einfach (Bass, Mitten, Höhen) oder detailliert (10 Bänder), dazu Raum, KI-Schimmer und Kompressor
+- Voreinstellungen „Film-KI (Jarvis-Stil)“, „Film-KI dezent“, „Film-KI im Helm“, „Warm“, „Klar“ und „Funk“ – am besten mit Brian oder Andrew, Sprechtempo -4% und Stimmhöhe -3Hz
+- „Stimme testen“ spielt die aktuellen Regler ab, auch ohne Speichern
+
 ## 1.17.3
 - Kein Einfrieren mehr: Ist die Online-Stimme nicht erreichbar, läuft die Windows-Ersatzstimme jetzt getrennt von Jarvis – die Texteingabe bleibt immer nutzbar (vorher manchmal erst nach einem Neustart)
 - Neue Frage tippen, während Jarvis spricht: Er hört auf und beantwortet die neue Frage

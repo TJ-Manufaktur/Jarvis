@@ -28,7 +28,7 @@ import customtkinter as ctk
 from tkinter import filedialog, messagebox
 
 APP_NAME = "Jarvis"
-APP_VERSION = "1.17.3"
+APP_VERSION = "1.17.4"
 
 
 def ressource(name):
@@ -87,6 +87,14 @@ DEFAULT_CONFIG = {
     "stimme": "de-DE-FlorianMultilingualNeural",
     "stimmhoehe": "+0Hz",        # Tonhoehe verstellen klingt schnell kuenstlich - besser bei +0Hz lassen
     "stimmtempo": "+5%",
+    "klang_an": False,                 # Klang der Stimme bearbeiten (klang.py: Equalizer, Raum, Schimmer, Kompressor)
+    "klang_modus": "einfach",          # einfach (Bass/Mitten/Hoehen) | detailliert (10 Baender)
+    "klang_voreinstellung": "Aus",
+    "klang_einfach": [0, 0, 0],
+    "klang_baender": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    "klang_hall": 0,
+    "klang_schimmer": 0,
+    "klang_kompressor": 0,
     "aussprache": "1LIVE = Einslaif",  # Aussprache-Woerterbuch: eine Zeile pro Wort "geschrieben = gesprochen"         # minimal schneller wirkt im Gespraech natuerlicher als Vorlesetempo
     "aktivierungswort": True,
     "picovoice_key": "",         # leer = "Hey Jarvis" (openWakeWord), gesetzt = "Jarvis" (Porcupine)
@@ -2925,7 +2933,13 @@ def _satzweise_sprechen(text, cfg, hud, zustand, marken, sm):
 
     threading.Thread(target=erzeugen, daemon=True).start()
     pos = 0
-    strom = {"obj": None, "geht": True}
+    strom = {"obj": None, "geht": True, "klang": None}
+    try:
+        import klang
+
+        strom["klang"] = klang.kette(cfg)      # Equalizer/Raum/Schimmer - None, wenn aus
+    except Exception as e:
+        print(f"Klang der Stimme nicht moeglich: {e}")
 
     def startet(laenge_ms, c, teil, roh, abzug=0):
         jetzt = time.time()
@@ -2963,6 +2977,12 @@ def _satzweise_sprechen(text, cfg, hud, zustand, marken, sm):
                     except Exception as e:
                         print(f"Durchgehende Sprachausgabe nicht moeglich ({e}) - spiele Teil fuer Teil")
                         strom["geht"] = False
+                if strom["geht"] and strom["klang"] is not None:
+                    try:
+                        pcm = strom["klang"].verarbeiten(pcm)   # gleiche Laenge -> Wortmarken bleiben passend
+                    except Exception as e:
+                        print(f"Klang der Stimme abgeschaltet: {e}")
+                        strom["klang"] = None
                 if strom["geht"]:
                     startet(len(pcm) / 4 / 44.1, c, teil, roh, abzug)
                     strom["obj"].schreiben(pcm, SPRACH_STOPP)
@@ -2980,6 +3000,11 @@ def _satzweise_sprechen(text, cfg, hud, zustand, marken, sm):
                     pass
     finally:
         if strom["obj"] is not None:
+            if strom["klang"] is not None and not SPRACH_STOPP.is_set():
+                try:
+                    strom["obj"].schreiben(strom["klang"].ausklang(), SPRACH_STOPP)   # Nachhall ausklingen lassen
+                except Exception:
+                    pass
             strom["obj"].schliessen(sofort=SPRACH_STOPP.is_set())
 
 
@@ -5902,6 +5927,7 @@ class EinstellungsFenster(ctk.CTkToplevel):
         feld("sprechpause", "Sprechpause in Sekunden, bis die Aufnahme endet (Standard 1.4, bei Abbruechen 2.0)")
         feld("stimmhoehe", "Stimmhoehe (z. B. -6Hz = etwas tiefer, +0Hz = normal)")
         feld("stimmtempo", "Sprechtempo (z. B. -5% langsamer, +10% schneller)")
+        self.klang_bereich(rahmen, cfg)
         ctk.CTkLabel(rahmen, text="Aussprache", font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=8, pady=(16, 0))
         ctk.CTkLabel(rahmen, text="Woerter, die Jarvis falsch ausspricht - eine Zeile pro Wort: geschrieben = gesprochen "
                                   "(z. B. 1LIVE = Einslaif, WDR = We De Er).", text_color="gray", anchor="w",
@@ -6741,6 +6767,8 @@ class EinstellungsFenster(ctk.CTkToplevel):
         cfg = load_config()
         for k, e in self.felder.items():
             cfg[k] = e.get().strip()
+        if hasattr(self, "klang_an_var"):
+            self.klang_werte(cfg)
         cfg["anbieter"] = self.anbieter_namen.get(self.anbieter_var.get(), "gemini")
         cfg["chatgpt_hintergrund"] = bool(self.chatgpt_hintergrund_var.get())
         cfg["mac_aktiv"] = bool(self.mac_aktiv_var.get())
@@ -6958,6 +6986,130 @@ class EinstellungsFenster(ctk.CTkToplevel):
         StreamChat.twitch().trennen()
         self.master.stream_chat.neu_starten()
         self.twitch_zeigen()
+
+    def klang_bereich(self, rahmen, cfg):
+        """Equalizer: einfach (Bass/Mitten/Hoehen) oder detailliert (10 Baender), dazu Raum, Schimmer, Kompressor."""
+        import klang
+
+        ctk.CTkLabel(rahmen, text="Klang der Stimme (Equalizer)", font=("Segoe UI", 15, "bold"), anchor="w"
+                     ).pack(fill="x", padx=8, pady=(16, 0))
+        ctk.CTkLabel(rahmen, text="Veraendert den Klang vor der Ausgabe - z. B. 'Film-KI' fuer den Jarvis-Stil (am besten "
+                                  "mit Brian oder Andrew und Sprechtempo -4%, Stimmhoehe -3Hz). 'Stimme testen' spielt "
+                                  "die aktuellen Regler ab, auch ohne Speichern.", text_color="gray", anchor="w",
+                     justify="left", wraplength=480).pack(fill="x", padx=8)
+        self.klang_an_var = ctk.BooleanVar(value=bool(cfg.get("klang_an")))
+        ctk.CTkCheckBox(rahmen, text="Klang bearbeiten", variable=self.klang_an_var).pack(anchor="w", padx=8, pady=(6, 0))
+        zeile = ctk.CTkFrame(rahmen, fg_color="transparent")
+        zeile.pack(fill="x", padx=8, pady=(6, 0))
+        namen = list(klang.VOREINSTELLUNGEN) + ["Eigene"]
+        gewaehlt = cfg.get("klang_voreinstellung") if cfg.get("klang_voreinstellung") in namen else "Eigene"
+        self.klang_vor_var = ctk.StringVar(value=gewaehlt)
+        ctk.CTkOptionMenu(zeile, values=namen, variable=self.klang_vor_var, width=210,
+                          command=self._klang_voreinstellung).pack(side="left")
+        self.klang_modus_var = ctk.StringVar(value="Detailliert" if cfg.get("klang_modus") == "detailliert" else "Einfach")
+        ctk.CTkSegmentedButton(zeile, values=["Einfach", "Detailliert"], variable=self.klang_modus_var,
+                               command=self._klang_modus).pack(side="left", padx=(8, 0))
+        self._klang_laedt = True
+
+        def eigen(_=None):
+            if not self._klang_laedt:
+                self.klang_vor_var.set("Eigene")
+
+        def regler(eltern, beschriftung, lo, hi, wert, einheit, senkrecht=False):
+            box = ctk.CTkFrame(eltern, fg_color="transparent")
+            kopf = ctk.CTkLabel(box, text="", width=46 if senkrecht else 0, anchor="center" if senkrecht else "w")
+
+            def bewegt(v, k=kopf):
+                k.configure(text=f"{int(round(v)):+d}" if senkrecht else f"{beschriftung}: {int(round(v))} {einheit}")
+                eigen()
+
+            if senkrecht:
+                r = ctk.CTkSlider(box, from_=lo, to=hi, number_of_steps=hi - lo, orientation="vertical", height=120,
+                                  command=bewegt)
+                kopf.pack()
+                r.pack(pady=2)
+                ctk.CTkLabel(box, text=beschriftung, text_color="gray").pack()
+                box.pack(side="left", expand=True)
+            else:
+                r = ctk.CTkSlider(box, from_=lo, to=hi, number_of_steps=hi - lo, command=bewegt)
+                kopf.pack(fill="x")
+                r.pack(fill="x")
+                box.pack(fill="x", pady=(4, 0))
+            r.set(wert)
+            bewegt(wert)
+            return r
+
+        e = (list(cfg.get("klang_einfach") or []) + [0, 0, 0])[:3]
+        self.klang_einfach_rahmen = ctk.CTkFrame(rahmen, fg_color="transparent")
+        self.klang_einfach_regler = [regler(self.klang_einfach_rahmen, n, -12, 12, float(e[i] or 0), "dB")
+                                     for i, n in enumerate(("Bass", "Mitten", "Hoehen"))]
+        b = (list(cfg.get("klang_baender") or []) + [0] * 10)[:10]
+        self.klang_detail_rahmen = ctk.CTkFrame(rahmen, fg_color="transparent")
+        self.klang_band_regler = [regler(self.klang_detail_rahmen, n + " Hz", -12, 12, float(b[i] or 0), "dB", True)
+                                  for i, n in enumerate(klang.BAND_NAMEN)]
+        self.klang_effekt_rahmen = ctk.CTkFrame(rahmen, fg_color="transparent")
+        self.klang_effekt_regler = {
+            k: regler(self.klang_effekt_rahmen, n, 0, 100, float(cfg.get(k) or 0), "%")
+            for k, n in (("klang_hall", "Raum (Hall)"), ("klang_schimmer", "KI-Schimmer"), ("klang_kompressor", "Kompressor"))}
+        self._klang_laedt = False
+        self._klang_modus(self.klang_modus_var.get(), umrechnen=False)
+
+    def _klang_modus(self, modus, umrechnen=True):
+        import klang
+
+        self._klang_laedt = True
+        if modus == "Detailliert":
+            zeigen, weg = self.klang_detail_rahmen, self.klang_einfach_rahmen
+            if umrechnen:
+                for r, w in zip(self.klang_band_regler, klang.einfach_zu_baendern(*[r.get() for r in self.klang_einfach_regler])):
+                    r.set(w)
+                    r._command(w)
+        else:
+            zeigen, weg = self.klang_einfach_rahmen, self.klang_detail_rahmen
+            if umrechnen:
+                for r, w in zip(self.klang_einfach_regler, klang.baender_zu_einfach([r.get() for r in self.klang_band_regler])):
+                    r.set(w)
+                    r._command(w)
+        weg.pack_forget()
+        if self.klang_effekt_rahmen.winfo_manager():       # schon angeordnet: Regler davor einsetzen
+            zeigen.pack(fill="x", padx=8, pady=(6, 0), before=self.klang_effekt_rahmen)
+        else:                                               # erster Aufbau: der Reihe nach
+            zeigen.pack(fill="x", padx=8, pady=(6, 0))
+            self.klang_effekt_rahmen.pack(fill="x", padx=8, pady=(2, 0))
+        self._klang_laedt = False
+
+    def _klang_voreinstellung(self, name):
+        import klang
+
+        v = klang.VOREINSTELLUNGEN.get(name)
+        if not v:
+            return
+        self._klang_laedt = True
+        for r, w in zip(self.klang_band_regler, v["baender"]):
+            r.set(w)
+            r._command(w)
+        for r, w in zip(self.klang_einfach_regler, klang.baender_zu_einfach(v["baender"])):
+            r.set(w)
+            r._command(w)
+        for k, feld in (("klang_hall", "hall"), ("klang_schimmer", "schimmer"), ("klang_kompressor", "kompressor")):
+            self.klang_effekt_regler[k].set(v[feld])
+            self.klang_effekt_regler[k]._command(v[feld])
+        if name != "Aus":
+            self.klang_an_var.set(True)
+            if self.klang_modus_var.get() == "Einfach" and any(abs(a - b) > 1 for a, b in zip(
+                    v["baender"], klang.einfach_zu_baendern(*klang.baender_zu_einfach(v["baender"])))):
+                self.klang_modus_var.set("Detailliert")      # die Feinheiten der Voreinstellung zeigen
+                self._klang_modus("Detailliert", umrechnen=False)
+        self._klang_laedt = False
+
+    def klang_werte(self, cfg):
+        cfg["klang_an"] = bool(self.klang_an_var.get())
+        cfg["klang_modus"] = "detailliert" if self.klang_modus_var.get() == "Detailliert" else "einfach"
+        cfg["klang_voreinstellung"] = self.klang_vor_var.get()
+        cfg["klang_einfach"] = [int(round(r.get())) for r in self.klang_einfach_regler]
+        cfg["klang_baender"] = [int(round(r.get())) for r in self.klang_band_regler]
+        for k, r in self.klang_effekt_regler.items():
+            cfg[k] = int(round(r.get()))
 
     def stimme_testen(self):
         cfg = self.werte()
@@ -8186,6 +8338,42 @@ def selbsttest():
         assert mk.antwort_lesen("A: 10, 20\nB: (30, 40)") == {"A": (10.0, 20.0), "B": (30.0, 40.0)}
 
     pruefe("Maus kalibrieren (Testbild, 0-1000-Modelle, Versatz, Ausreisser)", maus_kalibrierung_test)
+
+    def klang_test():
+        import numpy as np
+
+        import klang
+
+        assert klang.kette(DEFAULT_CONFIG) is None                    # Standard: aus, Stimme unveraendert
+        assert klang.einstellungen({"klang_an": True, "klang_modus": "einfach", "klang_einfach": [0, 0, 0]}) is None
+        assert klang.einfach_zu_baendern(12, 0, 0)[0] == 12 and klang.einfach_zu_baendern(0, 0, 12)[-1] == 12
+        assert {"Aus", "Film-KI (Jarvis-Stil)", "Film-KI dezent", "Film-KI im Helm"} <= set(klang.VOREINSTELLUNGEN)
+        # sprachaehnliches Signal: Laenge bleibt, Lautstaerke aehnlich, nichts uebersteuert, Teile ohne Knacken
+        zufall = np.random.default_rng(1)
+        t = np.arange(int(2.0 * klang.RATE)) / klang.RATE
+        mono = (np.sin(2 * np.pi * 140 * t) * 3000 + np.sin(2 * np.pi * 900 * t) * 1500 + zufall.normal(0, 300, len(t)))
+        mono *= 0.3 + 0.7 * np.abs(np.sin(np.pi * 4 * t))
+        pcm = np.repeat(mono[:, None], 2, axis=1).astype("<i2").tobytes()
+        for name in ("Film-KI (Jarvis-Stil)", "Film-KI im Helm", "Warm", "Funk"):
+            v = klang.VOREINSTELLUNGEN[name]
+            cfg = {"klang_an": True, "klang_modus": "detailliert", "klang_baender": v["baender"], "klang_hall": v["hall"],
+                   "klang_schimmer": v["schimmer"], "klang_kompressor": v["kompressor"]}
+            k = klang.kette(cfg)
+            haelfte = len(pcm) // 8 * 4
+            teile = [k.verarbeiten(pcm[:haelfte]), k.verarbeiten(pcm[haelfte:])]
+            assert [len(x) for x in teile] == [haelfte, len(pcm) - haelfte], name
+            aus = np.frombuffer(b"".join(teile), "<i2").astype(float)
+            ein = np.frombuffer(pcm, "<i2").astype(float)
+            verhaeltnis = np.sqrt(np.mean(aus ** 2)) / np.sqrt(np.mean(ein ** 2))
+            assert 0.4 < verhaeltnis < 2.0 and np.abs(aus).max() < 32767, (name, verhaeltnis)
+            naht = aus.reshape(-1, 2)[haelfte // 4 - 3: haelfte // 4 + 3, 0]
+            assert np.abs(np.diff(naht)).max() < 6000, (name, naht)
+            assert isinstance(k.ausklang(), bytes)
+        e = klang.einstellungen({"klang_an": True, "klang_modus": "detailliert", "klang_baender": ["x", 99, None],
+                                 "klang_hall": 500})
+        assert e["baender"][0] == 0 and e["baender"][1] == 12 and e["hall"] == 100
+
+    pruefe("Klang der Stimme (Equalizer, Film-KI, Raum, Kompressor)", klang_test)
 
     def bedienen_windows_test():
         """Auf Windows mit Desktop: Editor oeffnen, Fenster andocken, tippen, per Bedienungshilfe lesen."""
