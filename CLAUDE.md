@@ -113,6 +113,8 @@ Persönlicher KI-Desktop-Assistent für Windows (nur privater Gebrauch). Sprache
 - `spotify.py` – Spotify-Steuerung (Web API, PKCE-Anmeldung, App starten, Abspielen mit Erfolgskontrolle, lokale Musikbefehle); `spotify_test.py` simuliert die Spotify-API für den Selbsttest.
 - `skills.py` – lokale, selbst gebaute Skills in `Installationsordner\Skills\<id>\skill.py` (nie auf GitHub). Laden,
   Werkzeuge pruefen, an/aus (`skills_aus`), Ausfuehren mit `SkillHelfer` als `jarvis`-Objekt. Menue: `SkillsFenster`.
+  Vorladen beim Start (`App._skills_vorladen`, `skills.alle_starten`): optionales `beim_start(jarvis)` im Skill, sonst
+  ein Werkzeug ohne Pflichtangaben aus `skills_autostart` ({id: werkzeug}); pro Sitzung einmal.
 - `selbstausbau.py` – baut Skills mit der eingestellten KI, testet sie per `--skilltest` im eigenen Prozess.
   Laedt nichts hoch. Den Kern aendert der Kern-Umbau (`kern.py`), nicht der Skill-Bau.
 - Freigabe des Projektinhabers: Jarvis darf mit `kern_umbau` seinen eigenen Quellcode aendern (siehe `kern.py`), und

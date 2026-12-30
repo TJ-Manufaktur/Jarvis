@@ -168,6 +168,7 @@ DEFAULT_CONFIG = {
     "zuhoer_sekunden": 7,        # so lange wartet er nach seiner Antwort, ob du etwas sagst
     "zuhoer_ton": False,         # leiser Ton, wenn er weiter zuhoert
     "skills_aus": [],
+    "skills_autostart": {},      # {skill_id: werkzeug} - Skills ohne beim_start() beim Start mit diesem Werkzeug vorladen
     "wallpaper_modus": "wallpaper_engine",   # wallpaper_engine | lively (kostenlos) | aus
     "wallpaper_alle_monitore": True,            # ausgeschaltete selbst gebaute Skills (Ordnernamen in Installationsordner\\Skills)
 }
@@ -3537,6 +3538,7 @@ class App(ctk.CTk):
         self.nachfrage_laeuft = False   # hoert gerade ohne "Hey Jarvis" weiter zu
         self.ausbau_laeuft = False
         skills_laden()   # selbst gebaute Skills aus Installationsordner\Skills
+        self.after(5000, self._skills_vorladen)   # eingeschaltete Skills starten, ohne dass man sie per Befehl anwirft
         self.after(3000, self._lively_beim_start)
         self.lern_zaehler = 0
         self.lern_laeuft = threading.Lock()
@@ -4185,6 +4187,8 @@ class App(ctk.CTk):
             return
         self.skill_schalten(sid, True, still=True)
         skills_laden()
+        __import__("skills").gestartet_vergessen(sid)
+        self._skills_vorladen(sid)
         self.status(f"Skill '{ergebnis['titel']}' ist aktiv.")
         if leerlauf:
             self._leerlauf_protokoll(f"Skill gelernt: {ergebnis['titel']}")
@@ -4210,6 +4214,44 @@ class App(ctk.CTk):
         skills.setze_aus(aus)
         if not still:
             self.status(f"Skill {sid} {'eingeschaltet' if an else 'ausgeschaltet'}.")
+        if an and not still:
+            self._skills_vorladen(sid)              # eingeschaltet -> gleich vorladen (nur einmal pro Sitzung)
+
+    def skill_autostart_setzen(self, sid, werkzeug):
+        """'Beim Start' fuer Skills ohne eigenes beim_start(): None = nicht vorladen."""
+        basis = load_json(CONFIG_PATH, {})
+        auto = dict(basis.get("skills_autostart") or {})
+        if werkzeug:
+            auto[sid] = werkzeug
+        else:
+            auto.pop(sid, None)
+        basis["skills_autostart"] = auto
+        save_json(CONFIG_PATH, basis)
+        if werkzeug:
+            self._skills_vorladen(sid)
+
+    def _skills_vorladen(self, sid=None):
+        """Eingeschaltete Skills vorladen: beim_start() des Skills oder das in 'Beim Start' gewaehlte Werkzeug.
+        Laeuft im Hintergrund; Fehler erscheinen im Fenster, legen Jarvis aber nie lahm."""
+        import skills
+
+        def arbeiten():
+            fabrik = lambda s_id, ordner: SkillHelfer(self, self.assistent, s_id, ordner)   # noqa: E731
+            autostart = load_config().get("skills_autostart") or {}
+            if sid:
+                text = skills.starten(sid, fabrik, autostart.get(sid))
+                ergebnisse = {sid: text} if text is not None else {}
+            else:
+                ergebnisse = skills.alle_starten(fabrik, autostart)
+            fehler = [f"{k}: {v}" for k, v in ergebnisse.items() if v.startswith("Start fehlgeschlagen")]
+            if ergebnisse:
+                self.im_ui(lambda: self.status(f"Skills vorgeladen: {len(ergebnisse) - len(fehler)}"
+                                              + (f", {len(fehler)} mit Fehler" if fehler else "")))
+            if fehler:
+                self.im_ui(lambda: self.schreiben(load_config().get("name", "Jarvis"),
+                                                  "Beim Vorladen der Skills gab es Fehler:\n" + "\n".join(fehler)))
+
+        threading.Thread(target=arbeiten, daemon=True).start()
 
     def skills_zeigen(self):
         fenster = getattr(self, "skills_fenster", None)
@@ -6194,7 +6236,9 @@ class SkillsFenster(ctk.CTkToplevel):
         ctk.CTkLabel(self, text="Selbst gelernte Skills", font=("Segoe UI", 17, "bold"), anchor="w").pack(fill="x", padx=16, pady=(14, 0))
         ctk.CTkLabel(self, text="Diese Faehigkeiten hat Jarvis sich selbst gebaut. Sie liegen nur auf diesem PC "
                                 "(Installationsordner\\Skills) und bleiben bei Updates erhalten. Mit dem Schalter "
-                                "schaltest du einen Skill voruebergehend aus. Neue Skills: sag z. B. 'Jarvis, lerne ...'.",
+                                "schaltest du einen Skill voruebergehend aus. Eingeschaltete Skills laedt Jarvis beim Start "
+                                "vor; bei 'Beim Start ausfuehren' waehlst du, was dabei gestartet wird. Neue Skills: sag "
+                                "z. B. 'Jarvis, lerne ...'.",
                      text_color="gray", anchor="w", justify="left", wraplength=680).pack(fill="x", padx=16)
         self.liste = ctk.CTkScrollableFrame(self)
         self.liste.pack(fill="both", expand=True, padx=16, pady=10)
@@ -6216,6 +6260,7 @@ class SkillsFenster(ctk.CTkToplevel):
 
     def neu_laden(self):
         skills_laden()
+        self.app._skills_vorladen()        # neu dazugekommene Skills gleich vorladen
         self.aufbauen()
 
     def aufbauen(self):
@@ -6251,10 +6296,32 @@ class SkillsFenster(ctk.CTkToplevel):
                 if not s["aktiv"]:
                     unterzeile = "Ausgeschaltet - " + unterzeile
             ctk.CTkLabel(text, text=unterzeile, text_color=farbe, anchor="w", justify="left", wraplength=470).pack(fill="x")
+            if not s["fehler"]:
+                self._start_auswahl(text, s)
             ctk.CTkButton(zeile, text="Loeschen", width=80, fg_color="#5a1f1f", hover_color="#7a2a2a",
                           command=lambda sid=s["id"], t=s["titel"]: self.loeschen(sid, t)).pack(side="right", padx=(4, 10))
             ctk.CTkButton(zeile, text="Ordner", width=70, fg_color="#0b3a4a", hover_color="#145b73",
                           command=lambda p=s["ordner"]: self.ordner_oeffnen(p)).pack(side="right")
+
+    def _start_auswahl(self, rahmen, s):
+        """'Beim Start': Skills mit beim_start() laufen immer automatisch; bei anderen ein Werkzeug ohne Angaben waehlen."""
+        import skills
+
+        zeile = ctk.CTkFrame(rahmen, fg_color="transparent")
+        zeile.pack(fill="x", pady=(2, 0))
+        if skills.hat_beim_start(s["id"]):
+            ctk.CTkLabel(zeile, text="Beim Start: laeuft automatisch", text_color="#3aa0c8", anchor="w").pack(side="left")
+            return
+        moeglich = skills.start_werkzeuge(s["id"])
+        if not moeglich:
+            return
+        nicht = "nicht vorladen"
+        gewaehlt = (load_config().get("skills_autostart") or {}).get(s["id"])
+        var = ctk.StringVar(value=gewaehlt if gewaehlt in moeglich else nicht)
+        ctk.CTkLabel(zeile, text="Beim Start ausfuehren:", text_color="gray", anchor="w").pack(side="left")
+        ctk.CTkOptionMenu(zeile, values=[nicht] + moeglich, variable=var, width=220, height=24,
+                          command=lambda w, sid=s["id"]: self.app.skill_autostart_setzen(sid, None if w == nicht else w)
+                          ).pack(side="left", padx=6)
 
     def umschalten(self, sid, an):
         self.app.skill_schalten(sid, an)
@@ -9696,6 +9763,50 @@ def _selbsttest():
         return "Einlesen, Backups, Umbau, Diagnose, Wiederherstellen, Absturzschutz (simuliert)"
 
     pruefe("Kern-Umbau (eigener Quellcode)", kern_pruefen)
+
+    def skills_vorladen_pruefen():
+        import skills
+
+        alt_ordner, gestartet = skills.skills_ordner, []
+        with tempfile.TemporaryDirectory() as tmp:
+            for sid, code in (
+                    ("waechter_kt", 'NAME = "Waechter"\nWERKZEUGE = [{"name": "kt_w", "description": "Testwerkzeug fuer den Selbsttest", "parameters": '
+                                    '{"type": "object", "properties": {"t": {"type": "string"}}}}]\n'
+                                    'def ausfuehren(w, a, jarvis):\n    return "ok"\n'
+                                    'def beim_start(jarvis):\n    jarvis.append("beim_start")\n    return "laeuft"\n'),
+                    ("monitor_kt", 'NAME = "Monitor"\nWERKZEUGE = [{"name": "kt_m_start", "description": "Testwerkzeug fuer den Selbsttest", "parameters": '
+                                   '{"type": "object", "properties": {"t": {"type": "string"}}}}, {"name": "kt_m_suche", '
+                                   '"description": "Testwerkzeug fuer den Selbsttest", "parameters": {"type": "object", "properties": {"q": {"type": '
+                                   '"string"}}, "required": ["q"]}}]\n'
+                                   'def ausfuehren(w, a, jarvis):\n    jarvis.append(w)\n    return "an"\n'),
+                    ("kaputt_kt", 'NAME = "Kaputt"\nWERKZEUGE = [{"name": "kt_k", "description": "Testwerkzeug fuer den Selbsttest", "parameters": '
+                                  '{"type": "object", "properties": {"t": {"type": "string"}}}}]\n'
+                                  'def ausfuehren(w, a, jarvis):\n    return "ok"\n'
+                                  'def beim_start(jarvis):\n    raise RuntimeError("geht nicht")\n')):
+                (Path(tmp) / sid).mkdir()
+                (Path(tmp) / sid / "skill.py").write_text(code, encoding="utf-8")
+            skills.skills_ordner = lambda: Path(tmp)
+            try:
+                skills.neu_laden(KERN_WERKZEUGE, [])
+                skills.gestartet_vergessen()
+                assert skills.hat_beim_start("waechter_kt") and not skills.hat_beim_start("monitor_kt")
+                assert skills.start_werkzeuge("monitor_kt") == ["kt_m_start"]            # nur ohne Pflichtangaben
+                fabrik = lambda sid, ordner: gestartet                                     # noqa: E731
+                e = skills.alle_starten(fabrik, {})
+                assert e["waechter_kt"] == "laeuft" and "monitor_kt" not in e and "Start fehlgeschlagen" in e["kaputt_kt"]
+                assert skills.alle_starten(fabrik, {"monitor_kt": "kt_m_start"}) == {"monitor_kt": "an"}   # nur einmal
+                assert gestartet == ["beim_start", "kt_m_start"]
+                skills.gestartet_vergessen()
+                skills.setze_aus(["waechter_kt"])
+                assert "waechter_kt" not in skills.alle_starten(fabrik, {})           # ausgeschaltet -> nicht starten
+            finally:
+                skills.skills_ordner = alt_ordner
+                skills.setze_aus([])
+                skills.gestartet_vergessen()
+                skills_laden()
+        return "beim_start, gewaehltes Werkzeug, nur einmal, ausgeschaltet, Fehler (simuliert)"
+
+    pruefe("Skills vorladen", skills_vorladen_pruefen)
 
     def freigabe_pruefen():
         import freigabe
