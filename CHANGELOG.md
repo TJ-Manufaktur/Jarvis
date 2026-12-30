@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.21.1
+- Kern-Umbau: Der Selbsttest läuft jetzt mit Standard-Einstellungen. Eigene Einstellungen (z. B. Twitch „alle dürfen fragen“ oder Abklingzeit 0) ließen ihn sonst beim Punkt „Stream (Twitch, OBS)“ scheitern, und jeder Umbau wurde abgebrochen
+
 ## 1.21.0
 - Kern-Umbau nur noch mit eingelesenem Quellcode: Einstellungen → System → „Quellcode einlesen“ (ZIP oder Ordner, passend zur Version). Jarvis lädt seinen Quellcode nie selbst herunter – ohne Quellcode gibt es nur Skills
 - Neuer Sicherungsablauf: vor dem Umbau „Quellcode_backup“, vor dem Neustart „Quellcode_start_backup“, nach dem Neustart eine Diagnose (kompletter Selbsttest). Klappt sie, wird das Start-Backup zum neuen Backup; sonst stellt Jarvis den letzten funktionierenden Stand wieder her

@@ -28,7 +28,7 @@ import customtkinter as ctk
 from tkinter import filedialog, messagebox
 
 APP_NAME = "Jarvis"
-APP_VERSION = "1.21.0"
+APP_VERSION = "1.21.1"
 
 if __name__ == "__main__" and "--waechter" not in sys.argv:
     # Kern-Umbau (kern.py): eigene, lokal geaenderte Fassung des Programms laden, falls freigegeben und aktiv
@@ -8717,7 +8717,22 @@ def laeuft_bereits(port):
 
 
 def selbsttest():
-    """Prueft die installierte Version ohne Fenster. Bericht: %TEMP%\\jarvis_selftest.txt"""
+    """Prueft die installierte Version ohne Fenster. Bericht: %TEMP%\\jarvis_selftest.txt
+    Laeuft mit Standard-Einstellungen in einem leeren Ordner: persoenliche Einstellungen (z. B. Twitch "alle duerfen",
+    Abklingzeit 0) duerfen das Ergebnis nicht veraendern, und die echte Einstellungsdatei bleibt unberuehrt."""
+    import stimmprofile
+
+    alt_pfad, alt_profil = globals()["CONFIG_PATH"], _PROFILE["obj"]
+    with tempfile.TemporaryDirectory(prefix="jarvis_selbsttest_") as ordner:
+        globals()["CONFIG_PATH"] = Path(ordner) / "config.json"
+        _PROFILE["obj"] = stimmprofile.Profile(Path(ordner) / "profile.json")
+        try:
+            return _selbsttest()
+        finally:
+            globals()["CONFIG_PATH"], _PROFILE["obj"] = alt_pfad, alt_profil
+
+
+def _selbsttest():
     bericht, fehler = [], 0
 
     def pruefe(name, funktion, pflicht=True):
