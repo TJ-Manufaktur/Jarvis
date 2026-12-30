@@ -60,6 +60,17 @@ Persönlicher KI-Desktop-Assistent für Windows (nur privater Gebrauch). Sprache
   Quellcode_start_backup -> Neustart -> Diagnose (`App._kern_nach_start`, Selbsttest) -> gut: altes Backup loeschen,
   start_backup wird Quellcode_backup; schlecht/zwei missglueckte Starts: Quellcode aus Quellcode_backup. Laden per Finder
   (`umleiten`, ganz oben in assistent.py). Geschuetzt: `GESCHUETZT`. Neue Jarvis-Version -> eigener Kern aus. `kern_test.py`.
+- `freigabe.py` – VOLLE FREIGABE (Selbstausbau ohne Rueckfrage) + Leerlauf-Ausbau. FESTE REGEL DES INHABERS: Jarvis darf
+  diese Einstellung NIEMALS selbst einschalten, ausschalten, loeschen oder umprogrammieren (weder per Werkzeug, Skill, Befehl,
+  Maus/Tastatur noch Kern-Umbau). Nur der Inhaber schaltet sie in den Einstellungen (Bestaetigungswort `VOLLE FREIGABE`),
+  und nur der Inhaber oder Claude Code in seinem Auftrag aendern freigabe.py und ihre Aufrufe. Datei signiert (DPAPI-Schluessel),
+  geschuetzt in `kern.GESCHUETZT` und immer aus dem Original geladen. Kern-Umbau darf keine Zeile mit `SCHUTZWOERTER`/
+  `PFLICHTWOERTER` aendern, Skills duerfen Freigabe/Kern nicht anfassen (`skill_pruefen` in `skills._modul_laden`), Dateien und
+  Befehle nicht die Freigabe-Datei/den Kern-Ordner (`pfad_pruefen`), Maus/Tastatur keine eigenen Fenster (`eigenes_fenster`).
+  Mit Freigabe (nur Hauptprofil, `volle_freigabe_aktiv`): Skill-Bau ohne Rueckfrage und Pruef-Dialog, danach `App.fortsetzen`
+  (ueber Kern-Neustart per `fortsetzen.json`), hoechstens `MAX_AUTO_AUSBAUTEN` pro Aufgabe. Leerlauf: `App._leerlauf_pruefen`
+  (nach `LEERLAUF_MINUTEN`, Abstand `LEERLAUF_ABSTAND_MINUTEN`), nur mit Ollama oder mit Tageslimit, Verlauf
+  `leerlauf_verlauf.txt`. Sicherheitsabfragen fuer riskante Aktionen bleiben immer. `freigabe_test.py`.
 - `kochen.py` – Kochmodus (`Kochsitzung`, lokale Befehle weiter/zurueck/Zutaten/Timer), gestartet ueber Werkzeug `kochmodus`.
 - `pakete.py` – Paketstand aus Versandmails (IMAP nur lesen, App-Passwort per DPAPI in `postfach_zugang.json`, pro Profil
   eine Liste von bis zu 6 Postfaechern, `zugaenge_laden`/`alle_lesen`; alte Einzel-Eintraege werden weiter gelesen).

@@ -1,5 +1,11 @@
 # Änderungen
 
+## 1.22.0
+- Volle Freigabe (Einstellungen → System): Kann Jarvis einen Teil einer Aufgabe nicht, lernt er es selbst – neuer Skill oder notfalls Kern-Umbau –, testet es, schaltet es ohne Rückfrage ein und macht die Aufgabe weiter (höchstens 3 Ausbauten pro Aufgabe, nur für das Hauptprofil)
+- Einschalten nur durch dich mit dem Bestätigungswort „VOLLE FREIGABE“. Jarvis kann die Einstellung nie selbst einschalten, ausschalten oder umprogrammieren – weder per Skill, Befehl, Maus noch Kern-Umbau
+- Leerlauf-Ausbau: Nach 20 Minuten ohne Eingabe sucht sich Jarvis selbst eine Verbesserung und baut sie ein (höchstens stündlich, ohne Ansage, mit Verlauf). Nur mit lokaler KI oder mit Tageslimit – dann auch mit Claude, ChatGPT oder Gemini
+- Sicherheitsabfragen für riskante Aktionen, Backups und Diagnose beim Kern-Umbau bleiben immer
+
 ## 1.21.1
 - Kern-Umbau: Der Selbsttest läuft jetzt mit Standard-Einstellungen. Eigene Einstellungen (z. B. Twitch „alle dürfen fragen“ oder Abklingzeit 0) ließen ihn sonst beim Punkt „Stream (Twitch, OBS)“ scheitern, und jeder Umbau wurde abgebrochen
 

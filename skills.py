@@ -78,6 +78,11 @@ def _modul_laden(ordner, sid):
     datei = Path(ordner) / "skill.py"
     if not datei.exists():
         raise SkillFehler("skill.py fehlt.")
+    import freigabe
+
+    grund = freigabe.skill_pruefen(datei.read_text(encoding="utf-8", errors="replace"))
+    if grund:
+        raise SkillFehler(grund)
     spec = importlib.util.spec_from_file_location(f"jarvis_skill_{sid}_{int(time.time() * 1000)}", datei)
     modul = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(modul)
