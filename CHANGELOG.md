@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.23.0
+- Gedächtnis importieren: Im Gedächtnis-Fenster „Aus anderer KI importieren“ – den Export-Prompt in ChatGPT, Claude oder Gemini einfügen und die Antwort hier einfügen, oder eine Export-Datei laden (Text, Markdown, JSON oder ZIP). Vorschau mit Haken und Kategorien, auf Wunsch von der KI aufgeräumt. Passwörter, Konto-, Karten- und Ausweisnummern werden nie übernommen, Sensibles ist abgewählt
+- „Für lokale KI ausgeben“: Das Gedächtnis als Ollama-Modelfile, damit eine lokale KI es auch außerhalb von Jarvis kennt
+
 ## 1.22.0
 - Volle Freigabe (Einstellungen → System): Kann Jarvis einen Teil einer Aufgabe nicht, lernt er es selbst – neuer Skill oder notfalls Kern-Umbau –, testet es, schaltet es ohne Rückfrage ein und macht die Aufgabe weiter (höchstens 3 Ausbauten pro Aufgabe, nur für das Hauptprofil)
 - Einschalten nur durch dich mit dem Bestätigungswort „VOLLE FREIGABE“. Jarvis kann die Einstellung nie selbst einschalten, ausschalten oder umprogrammieren – weder per Skill, Befehl, Maus noch Kern-Umbau
