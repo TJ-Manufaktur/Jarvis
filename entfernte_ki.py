@@ -30,7 +30,7 @@ OHNE_PROXY = {"http": None, "https": None}
 # Beste zuerst (Werkzeuge zuverlaessig aufrufen zaehlt am meisten)
 # NUR unzensierte Modelle (lokale_ki.ist_unzensiert); ein selbst eingetragenes Wunschmodell gilt trotzdem.
 U = "huihui_ai/"
-RANGLISTE = [U + "qwen3.6-abliterated:35b", U + "qwen3.6-abliterated:27b", U + "gemma-4-abliterated:31b",
+RANGLISTE = [U + "qwen3.6-abliterated:35b", "hf.co/AtomicChat/Qwen3.8-27B-Uncensored-GGUF:Q4_K_M", U + "qwen3.6-abliterated:27b", U + "gemma-4-abliterated:31b",
              U + "gemma-4-abliterated:26b", U + "qwen3.5-abliterated:9b", U + "gemma-4-abliterated:12b",
              U + "gemma-4-abliterated:e4b", U + "qwen3.5-abliterated:4b", U + "gemma-4-abliterated:e2b",
              U + "qwen3.5-abliterated:2b"]

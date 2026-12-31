@@ -1,7 +1,7 @@
 # Änderungen
 
 ## 1.24.0
-- Lokale KI: Jarvis bietet nur noch unzensierte Modelle an (abliterated von huihui_ai – das Ablehnen ist entfernt, Wissen und Werkzeug-Aufrufe bleiben). 14 Modelle von 2 GB bis 81 GB, alle auswählbar
+- Lokale KI: Jarvis bietet nur noch unzensierte Modelle an (abliterated von huihui_ai – das Ablehnen ist entfernt, Wissen und Werkzeug-Aufrufe bleiben). 15 Modelle von 2 GB bis 81 GB (darunter Qwen 3.8 27B Uncensored von AtomicChat), alle auswählbar
 - Modell auf dem Mac und Reserve-Modell auf diesem PC wählst du jetzt aus einer Liste; als Reserve nimmt Jarvis von selbst nur unzensierte Modelle (ein selbst eingetragenes Modell gilt weiter)
 
 ## 1.23.0
