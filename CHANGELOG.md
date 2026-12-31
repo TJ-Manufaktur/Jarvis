@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.24.0
+- Lokale KI: Jarvis bietet nur noch unzensierte Modelle an (abliterated von huihui_ai – das Ablehnen ist entfernt, Wissen und Werkzeug-Aufrufe bleiben). 14 Modelle von 2 GB bis 81 GB, alle auswählbar
+- Modell auf dem Mac und Reserve-Modell auf diesem PC wählst du jetzt aus einer Liste; als Reserve nimmt Jarvis von selbst nur unzensierte Modelle (ein selbst eingetragenes Modell gilt weiter)
+
 ## 1.23.0
 - Gedächtnis importieren: Im Gedächtnis-Fenster „Aus anderer KI importieren“ – den Export-Prompt in ChatGPT, Claude oder Gemini einfügen und die Antwort hier einfügen, oder eine Export-Datei laden (Text, Markdown, JSON oder ZIP). Vorschau mit Haken und Kategorien, auf Wunsch von der KI aufgeräumt. Passwörter, Konto-, Karten- und Ausweisnummern werden nie übernommen, Sensibles ist abgewählt
 - „Für lokale KI ausgeben“: Das Gedächtnis als Ollama-Modelfile, damit eine lokale KI es auch außerhalb von Jarvis kennt

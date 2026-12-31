@@ -36,6 +36,8 @@ Persönlicher KI-Desktop-Assistent für Windows (nur privater Gebrauch). Sprache
 - `lokale_ki.py` – Hilfen fuer Ollama: Nachrichten nach/von `/api/chat` (`_nach_ollama`/`_von_ollama`), `kontext_laenge`
   (>= 16k, Jarvis braucht ~9k Token), Modell-Vorschlaege, Laden. `ollama_senden` in `assistent.py` schickt alle
   Ollama-Anfragen (auch ueber den Mac-Tunnel) an `/api/chat` mit `think`, `num_ctx`, `keep_alive`. `lokale_ki_test.py`.
+  Modell-Listen (`MODELLE`, `entfernte_ki.RANGLISTE`, `modellwahl.VORSCHLAEGE["ollama"]`) NUR unzensiert (Wunsch des
+  Inhabers, `ist_unzensiert`), alle auswaehlbar; zensierte nur, wenn selbst eingetragen.
 - `bildaufnahme.py` – Bildschirmfoto: GDI (PIL), ist ein Monitor schwarz (Vollbild/DirectX), zusaetzlich Desktop
   Duplication (DXGI per ctypes, DPI nur pro Thread). Geschuetzte Inhalte (DRM, Aufnahmeschutz) nie umgehen, nur `HINWEIS`
   an die KI (`aufnahme_hinweis`).

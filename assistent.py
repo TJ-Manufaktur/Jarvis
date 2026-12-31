@@ -28,7 +28,7 @@ import customtkinter as ctk
 from tkinter import filedialog, messagebox
 
 APP_NAME = "Jarvis"
-APP_VERSION = "1.23.0"
+APP_VERSION = "1.24.0"
 
 if __name__ == "__main__" and "--waechter" not in sys.argv:
     # Kern-Umbau (kern.py): eigene, lokal geaenderte Fassung des Programms laden, falls freigegeben und aktiv
@@ -67,7 +67,7 @@ ANBIETER = {
     "openrouter": ("https://openrouter.ai/api/v1/chat/completions",
                    "openrouter/auto", "OpenRouter (viele Modelle, Guthaben noetig)"),
     "ollama": ("http://localhost:11434/v1/chat/completions",
-               "qwen3.5:9b", "Ollama (lokal auf dem PC, kostenlos, kein Schluessel)"),
+               "huihui_ai/qwen3.5-abliterated:9b", "Ollama (lokal auf dem PC, kostenlos, kein Schluessel)"),
     "claude_abo": ("claude-code", "haiku",
                    "Claude ueber dein Claude-Abo (Claude Code installiert und angemeldet)"),
     "chatgpt_abo": ("chatgpt", "",
@@ -88,7 +88,7 @@ DEFAULT_CONFIG = {
     "ausweich_modell": "haiku",
     "mac_aktiv": False,          # Ollama auf dem Mac im Heimnetz nutzen (entfernte_ki.py), dieser PC ist die Reserve
     "mac_adresse": "",           # name@ip-adresse fuer SSH
-    "mac_modell": "qwen3.5:35b",
+    "mac_modell": "huihui_ai/qwen3.6-abliterated:35b",
     "lokal_werkzeuge_sparen": True,   # Ollama: nur passende Werkzeuge mitschicken (werkzeugwahl.py), False = immer alle
     "ha_url": "http://homeassistant.local:8123",
     "ha_token": "",
@@ -7081,7 +7081,21 @@ class EinstellungsFenster(ctk.CTkToplevel):
         self.mac_aktiv_var = ctk.BooleanVar(value=bool(cfg.get("mac_aktiv", False)))
         ctk.CTkCheckBox(rahmen, text="KI auf dem Mac nutzen", variable=self.mac_aktiv_var).pack(anchor="w", padx=8, pady=(8, 0))
         feld("mac_adresse", "Adresse (Benutzername auf dem Mac und IP-Adresse, z. B. tom@192.168.178.20)")
-        feld("mac_modell", "Modell auf dem Mac")
+        import lokale_ki
+
+        ctk.CTkLabel(rahmen, text="Modell auf dem Mac (alle unzensiert; dort in Jarvis oder mit 'ollama pull' laden)",
+                     anchor="w").pack(fill="x", padx=8, pady=(10, 0))
+        mac_box = ctk.CTkComboBox(rahmen, values=list(lokale_ki.MODELLE))
+        mac_box.set(str(cfg.get("mac_modell") or ""))
+        mac_box.pack(fill="x", padx=8)
+        self.felder["mac_modell"] = mac_box
+        import entfernte_ki
+
+        ctk.CTkLabel(rahmen, text="Reserve-Modell auf diesem PC (alle unzensiert, Vorschlag passend zur Grafikkarte)",
+                     anchor="w").pack(fill="x", padx=8, pady=(10, 0))
+        self.reserve_box = ctk.CTkComboBox(rahmen, values=list(lokale_ki.MODELLE))
+        self.reserve_box.set(entfernte_ki.empfehlung(entfernte_ki.grafikspeicher_gb()))
+        self.reserve_box.pack(fill="x", padx=8)
         knoepfe = ctk.CTkFrame(rahmen, fg_color="transparent")
         knoepfe.pack(fill="x", padx=8, pady=6)
         ctk.CTkButton(knoepfe, text="1. Koppeln", width=110, command=self.mac_koppeln).pack(side="left")
@@ -7144,8 +7158,10 @@ class EinstellungsFenster(ctk.CTkToplevel):
     def mac_reserve_laden(self):
         import entfernte_ki
 
+        gewaehlt = self.reserve_box.get().strip() if hasattr(self, "reserve_box") else ""
+
         def arbeiten(zeigen):
-            modell = entfernte_ki.empfehlung(entfernte_ki.grafikspeicher_gb())
+            modell = gewaehlt or entfernte_ki.empfehlung(entfernte_ki.grafikspeicher_gb())
             zeigen(f"Lade {modell} ...")
             entfernte_ki.modell_laden(modell, zeigen)
             return f"{modell} ist als Reserve bereit."

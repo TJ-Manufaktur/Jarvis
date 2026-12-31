@@ -23,13 +23,17 @@ import requests
 LOKAL = "http://localhost:11434"
 SCHLUESSEL = "mac_schluessel"           # steht in GEHEIME_DATEIEN, wird nie gesichert
 PID_DATEI = "mac_tunnel.json"
-STANDARD_MODELL = "qwen3.5:35b"
+STANDARD_MODELL = "huihui_ai/qwen3.6-abliterated:35b"
 PRUEF_ABSTAND = 15                      # Sekunden zwischen zwei Pruefungen
 OHNE_PROXY = {"http": None, "https": None}
 
 # Beste zuerst (Werkzeuge zuverlaessig aufrufen zaehlt am meisten)
-RANGLISTE = ["qwen3.6:35b", "qwen3.5:35b", "qwen3.6:27b", "qwen3.5:27b", "qwen3.5:9b", "gemma4:12b", "gemma4:e4b",
-             "qwen3.5:4b", "gemma4:e2b", "qwen3.5:2b"]
+# NUR unzensierte Modelle (lokale_ki.ist_unzensiert); ein selbst eingetragenes Wunschmodell gilt trotzdem.
+U = "huihui_ai/"
+RANGLISTE = [U + "qwen3.6-abliterated:35b", U + "qwen3.6-abliterated:27b", U + "gemma-4-abliterated:31b",
+             U + "gemma-4-abliterated:26b", U + "qwen3.5-abliterated:9b", U + "gemma-4-abliterated:12b",
+             U + "gemma-4-abliterated:e4b", U + "qwen3.5-abliterated:4b", U + "gemma-4-abliterated:e2b",
+             U + "qwen3.5-abliterated:2b"]
 RESERVE_GB = 2.5                        # Platz fuer Kontext und Windows neben dem Modell
 
 
@@ -55,8 +59,8 @@ def grafikspeicher_gb():
 def empfehlung(vram_gb):
     """Welches Modell sich als Reserve auf diesem PC lohnt (zum Herunterladen)."""
     if vram_gb >= 9.5:
-        return "qwen3.5:9b"
-    return "qwen3.5:4b" if vram_gb >= 5.5 else "qwen3.5:2b"
+        return U + "qwen3.5-abliterated:9b"
+    return U + ("qwen3.5-abliterated:4b" if vram_gb >= 5.5 else "qwen3.5-abliterated:2b")
 
 
 def modelle(adresse, http=requests, zeitlimit=4):
@@ -75,6 +79,12 @@ def bestes(installiert, vram_gb=None, wunsch=""):
     """Bestes installiertes Modell. vram_gb=None: Platz egal (Mac). wunsch gewinnt, wenn er da ist und passt."""
     if not installiert:
         return None
+    import lokale_ki
+
+    if wunsch not in installiert and wunsch + ":latest" not in installiert:   # nur unzensierte, ausser dem eigenen Wunsch
+        installiert = {n: g for n, g in installiert.items() if lokale_ki.ist_unzensiert(n)}
+        if not installiert:
+            return None
     if vram_gb is None:
         passend = dict(installiert)
     else:
