@@ -1,5 +1,10 @@
 # Änderungen
 
+## 1.26.0
+- Frühere Gespräche: In der Leiste unter „Gespräche“ stehen alle bisherigen Unterhaltungen mit Titel und Datum. Ein Klick öffnet ein Gespräch wieder und du redest einfach weiter – mit Suche, Umbenennen und Löschen
+- Jedes Stimmprofil sieht nur seine eigenen Gespräche; Gast, Boxen und Twitch-Chat werden nie gespeichert. Alles bleibt lokal, nur Text
+- Speichern abschaltbar, automatisch löschen nach 30 Tagen, 90 Tagen oder einem Jahr; die Datenschutz-Übersicht zeigt die gespeicherten Gespräche
+
 ## 1.25.0
 - Neues Design im HUD-Stil: Leiste links (Chat, Gedächtnis, Skills, Datenschutz, Einstellungen), Gespräch mit Sprechblasen in der Mitte, rechts ein HUD-Ring, der zeigt, ob Jarvis zuhört, denkt oder spricht – dazu Lauschen, Charakter und Humor an einem Platz
 - Updates zeigen ein kleines HUD-Fenster: Der Außenring füllt sich mit dem Fortschritt, darunter die Schritte Laden, Prüfen, Installieren, Neustart
