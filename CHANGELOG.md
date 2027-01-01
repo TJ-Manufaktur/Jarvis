@@ -1,5 +1,11 @@
 # Änderungen
 
+## 1.25.0
+- Neues Design im HUD-Stil: Leiste links (Chat, Gedächtnis, Skills, Datenschutz, Einstellungen), Gespräch mit Sprechblasen in der Mitte, rechts ein HUD-Ring, der zeigt, ob Jarvis zuhört, denkt oder spricht – dazu Lauschen, Charakter und Humor an einem Platz
+- Updates zeigen ein kleines HUD-Fenster: Der Außenring füllt sich mit dem Fortschritt, darunter die Schritte Laden, Prüfen, Installieren, Neustart
+- Installer im neuen Look: dunkles Fenster mit eigenem Jarvis-Bild und neuen Begrüßungstexten
+- Flüssiger: Der Ring bewegt sich nur, wenn etwas passiert, und pausiert im ausgeblendeten Fenster
+
 ## 1.24.0
 - Lokale KI: Jarvis bietet nur noch unzensierte Modelle an (abliterated von huihui_ai – das Ablehnen ist entfernt, Wissen und Werkzeug-Aufrufe bleiben). 15 Modelle von 2 GB bis 81 GB (darunter Qwen 3.8 27B Uncensored von AtomicChat), alle auswählbar
 - Modell auf dem Mac und Reserve-Modell auf diesem PC wählst du jetzt aus einer Liste; als Reserve nimmt Jarvis von selbst nur unzensierte Modelle (ein selbst eingetragenes Modell gilt weiter)
